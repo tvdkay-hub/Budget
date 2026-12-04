@@ -188,8 +188,10 @@ button.rowflag:hover { filter: brightness(1.15); }
 .rowflag { display: inline-block; padding: 1px 9px; border-radius: 999px; font-size: 11px; font-weight: 600; white-space: nowrap; }
 .rowflag.warn { color: var(--warn); background: color-mix(in srgb, var(--warn) 16%, transparent); }
 .rowflag.bad { color: var(--bad); background: color-mix(in srgb, var(--bad) 14%, transparent); }
-tr.cat.flag-warn > td:first-child { box-shadow: inset 4px 0 0 var(--warn); background: color-mix(in srgb, var(--warn) 7%, transparent); }
-tr.cat.flag-bad > td:first-child { box-shadow: inset 4px 0 0 var(--bad); background: color-mix(in srgb, var(--bad) 8%, transparent); }
+/* A row that needs attention glows red all the way across */
+tr.cat.flag-warn > td, tr.cat.flag-bad > td { background: color-mix(in srgb, var(--bad) 9%, transparent); box-shadow: inset 0 14px 16px -14px color-mix(in srgb, var(--bad) 55%, transparent), inset 0 -14px 16px -14px color-mix(in srgb, var(--bad) 55%, transparent); }
+tr.cat.flag-warn > td:first-child, tr.cat.flag-bad > td:first-child { box-shadow: inset 4px 0 0 var(--bad), inset 0 14px 16px -14px color-mix(in srgb, var(--bad) 55%, transparent), inset 0 -14px 16px -14px color-mix(in srgb, var(--bad) 55%, transparent); }
+tr.cat.flag-bad > td { background: color-mix(in srgb, var(--bad) 13%, transparent); }
 .kv { display: flex; justify-content: space-between; gap: 12px; padding: 5px 0; border-bottom: 1px solid var(--border); }
 .btn.sm { padding: 3px 9px; font-size: 12px; }
 @media (pointer: coarse) { button.xbtn { min-width: 40px; min-height: 40px; font-size: 15px; } .btn.sm, .btn.take { min-height: 40px; padding: 8px 12px; } .ubadge button.xbtn, .chip button.xbtn { min-width: 32px; min-height: 32px; } }
