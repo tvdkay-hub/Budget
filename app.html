@@ -3832,7 +3832,10 @@ function autoAssign(kind, m, P) {
   if (kind === 'paid' && m === plan.start && plan.cutoff >= m + '-01') { includeEarlier(); P = computePlan(m); }
   const row = P.by[m], prevM = addMonths(m, -1);
   if (kind === 'reset') {
-    ask(`Unassign everything in ${monthLabel(m)}? It all goes back to Ready to Assign.`, 'Unassign all').then(yes => { if (yes) { delete plan.assigned[m]; savePlan(); refresh(); } });
+    const had = round2(Object.values(plan.assigned[m] || {}).reduce((s, v) => s + v, 0));
+    if (!Object.keys(plan.assigned[m] || {}).length) { toast(`Nothing is assigned in ${monthLabel(m)}`); return; }
+    delete plan.assigned[m]; savePlan();
+    toast(`Unassigned ${fmt2(had)}. It's back in Ready to Assign.`);
     return;
   }
   if (kind === 'targets') return fundTargets(m, P);
@@ -7634,7 +7637,7 @@ if (tabChan) {
 }
 function toast(msg, ms = 2000) {
   const t = $('#toast'); t.textContent = msg; t.classList.remove('hidden'); clearTimeout(toastTimer);
-  if (/^(Assigned|Added \$|Moved|Put aside)/.test(msg)) { // money changes get an Undo button right in the toast
+  if (/^(Assigned|Unassigned|Added \$|Moved|Put aside)/.test(msg)) { // money changes get an Undo button right in the toast
     ms = Math.max(ms, 6000);
     const b = document.createElement('button'); b.type = 'button'; b.textContent = 'Undo';
     b.style.cssText = 'margin-left:12px;background:none;border:0;color:inherit;font:inherit;font-weight:700;text-decoration:underline;cursor:pointer';
