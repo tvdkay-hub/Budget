@@ -4882,7 +4882,11 @@ function renderBudgets() {
   // To do (side panel): one row per job, each with its button
   const earlyLine = early.n ? `<div class="callout" id="earlyLine"><span class="ctext"><b>${early.n} payment${early.n === 1 ? '' : 's'} from earlier in ${monthLabel(m)} (${fmt2(early.total)}) ${early.n === 1 ? "isn't" : "aren't"} in this budget yet</b>, because it starts on ${dateLabel(addDays(plan.cutoff, 1))}. <span class="muted">Ready to Assign stays the same. They just show up as paid, so you can see the whole month.</span></span><button class="btn sm primary" id="incEarlier">Fill them in as already paid</button></div>` : '';
   const overAsg = rtaShow < -0.005 ? `<div class="callout over"><span class="ctext"><b>✕ You've given out ${fmt2(-rtaShow)} more than you have.</b> Take some back from a category (Move money), or it comes out of your next pay.</span></div>` : '';
-  const todos = [overLine, overAsg, attnLineHTML(), copiesLineHTML(copies), payWaitHTML(m), earlyLine].filter(Boolean);
+  // Rows that need money now: one line to jump to them, and one button to assign them all (as far as Ready to Assign goes)
+  const needRows = P.budgetCats.filter(c => { const f = flagOf(c); return f && f.amt > 0.005; });
+  const needSum = round2(needRows.reduce((s, c) => s + flagOf(c).amt, 0));
+  const needLine = needRows.length ? `<div class="callout" data-jumpneed style="cursor:pointer" title="Click to jump to the first one (or press J)"><span class="ctext"><b>${needRows.length} ${needRows.length === 1 ? 'category needs' : 'categories need'} money (${fmt2(needSum)}).</b> <span class="muted">They're glowing red below.</span></span>${row.rta > 0.005 ? `<button class="btn sm primary" id="assignFlagged" title="Puts each one's amount in, most urgent first, as far as Ready to Assign goes. Undo works.">Assign ${fmt2(Math.min(needSum, row.rta))}</button>` : ''}</div>` : '';
+  const todos = [overLine, overAsg, needLine, attnLineHTML(), copiesLineHTML(copies), payWaitHTML(m), earlyLine].filter(Boolean);
   const todoHTML = `<div class="card todo" id="budTodo"><h2>To do${todos.length ? ` <span class="badge">${todos.length}</span>` : ''}</h2>${todos.length ? todos.join('') : `<p class="todo-empty">✓ Nothing to fix${rtaShow > 0.005 ? `. Just give the ${fmt2(rtaShow)} a job.` : '. Every dollar has a job.'}</p>`}</div>`;
   // Auto-assign (one menu instead of ten buttons) and the ⋯ menu
   const canFill = row.rta > 0.005;
@@ -4902,7 +4906,7 @@ function renderBudgets() {
     <aside class="bud-rail" aria-label="Where you stand">${selCat ? `<div class="rail-cat"><div class="rail-rta tone-${tone}"><span>Ready to Assign · ${monthLabel(m)}</span><b>${fmt2(rtaShow)}</b></div>${categoryHTML(selCat, m, P, row, ti[selCat], FP)}</div>` : `
       <div class="card rta ${st[0]} tone-${tone}">
         <div class="stat main"><div class="slabel">Ready to Assign · ${monthLabel(m)}${infoBtn("Money you have that has not been given a job yet. Aim for $0: give every dollar to a bill, a spending category or a goal.")}</div><div class="amt">${fmt2(rtaShow)}</div>
-          <div class="statpills"><span class="pillst">${st[1]} ${rtaShow > 0.005 ? 'Still needs a job' : rtaShow < -0.005 ? 'Assigned too much' : st[2]}</span>${cp && cp.unfunded > 0.005 ? `<span class="pillst neutral" style="color:var(--warn)" title="You've spent more on the card than you've set money aside for. Fund it over time; it isn't an error."><span>Card debt not yet funded</span><span>${fmt2(cp.unfunded)}</span></span>` : ''}${under > 0.005 ? `<span class="pillst neutral"><span>Targets need</span><span>${fmt2(under)}</span></span>` : ''}</div></div>
+          <div class="statpills"><span class="pillst">${st[1]} ${rtaShow > 0.005 ? 'Still needs a job' : rtaShow < -0.005 ? 'Assigned too much' : st[2]}</span>${cp && cp.unfunded > 0.005 ? `<span class="pillst neutral" style="color:var(--warn)" title="You've spent more on the card than you've set money aside for. Fund it over time; it isn't an error."><span>Card debt not yet funded</span><span>${fmt2(cp.unfunded)}</span></span>` : ''}${(() => { const pp = paydayPlan(m, row); return pp ? `<span class="pillst neutral" title="Next money in: ${dayLabel(pp.next.date)}"><span>Next pay</span><span>${pp.days <= 1 ? 'tomorrow' : 'in ' + pp.days + ' days'}</span></span>` : ''; })()}${under > 0.005 ? `<span class="pillst neutral"><span>Targets need</span><span>${fmt2(under)}</span></span>` : ''}</div></div>
         <div class="rta-actions">${FP && row.rta > 0.005 ? `<button class="btn primary" id="rtaAuto" title="Bills first, then essentials, then what's left over. You can untick or change anything before it is assigned.">Assign my pay</button>` : ''}<button class="btn" id="rtaMove">Move money</button>${autoMenu}${moreMenu}</div>
         ${planSumHTML(FP)}
         ${bankBalHTML()}
@@ -4973,6 +4977,18 @@ function renderBudgets() {
   el.querySelectorAll('[data-auto]').forEach(b => b.onclick = () => { autoAssign(b.dataset.auto, m, P); renderBudgets(); });
   const rc = el.querySelector('#rmCopies'); if (rc) rc.onclick = () => removeCopies(copies);
   const ag = el.querySelector('#attnGo'); if (ag) ag.onclick = () => txJump({show: 'attn'}, '*'); // the transactions that need a look, every month
+  const jn = el.querySelector('[data-jumpneed]'); // the "needs money" line: click to jump, button to assign all
+  if (jn) jn.addEventListener('click', e => { if (!e.target.closest('button')) jumpToNeed(); });
+  const af = el.querySelector('#assignFlagged');
+  if (af) af.onclick = () => {
+    let left = row.rta, given = 0, n = 0;
+    const order = needRows.slice().sort((a, b) => (flagOf(a).cls === 'bad' ? 0 : 1) - (flagOf(b).cls === 'bad' ? 0 : 1)); // red (due soon) first
+    for (const c of order) {
+      const a = round2(Math.min(flagOf(c).amt, left)); if (a < 0.005) continue;
+      setAssigned(m, c, round2(((plan.assigned[m] || {})[c] || 0) + a)); left = round2(left - a); given += a; n++;
+    }
+    toast(`Assigned ${fmt2(given)} across ${n} ${n === 1 ? 'category' : 'categories'}`); renderBudgets();
+  };
   const jo = el.querySelector('[data-jumpover]'); // the overspent banner: click to jump to the first red row
   if (jo) jo.addEventListener('click', e => {
     if (e.target.closest('button')) return;
@@ -7584,7 +7600,17 @@ if (tabChan) {
   tabChan.postMessage({type: 'hello', pk: PK, id: tabId});
   window.addEventListener('pageshow', e => { if (e.persisted) tabChan.postMessage({type: 'hello', pk: PK, id: tabId}); }); // back from the browser's page cache
 }
-function toast(msg, ms = 2000) { const t = $('#toast'); t.textContent = msg; t.classList.remove('hidden'); clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.add('hidden'), ms); }
+function toast(msg, ms = 2000) {
+  const t = $('#toast'); t.textContent = msg; t.classList.remove('hidden'); clearTimeout(toastTimer);
+  if (/^(Assigned|Added \$|Moved|Put aside)/.test(msg)) { // money changes get an Undo button right in the toast
+    ms = Math.max(ms, 6000);
+    const b = document.createElement('button'); b.type = 'button'; b.textContent = 'Undo';
+    b.style.cssText = 'margin-left:12px;background:none;border:0;color:inherit;font:inherit;font-weight:700;text-decoration:underline;cursor:pointer';
+    b.onclick = () => { t.classList.add('hidden'); undo(); };
+    t.append(b);
+  }
+  toastTimer = setTimeout(() => t.classList.add('hidden'), ms);
+}
 
 // ---------- Auto-save to a file (e.g. in your Google Drive folder) ----------
 // The file you pick is remembered in the browser's database, so it carries on next time (Edge may ask permission again).
@@ -8771,6 +8797,20 @@ $('#pnDlg').addEventListener('close', () => {
   }
   store.set('payeeNames', payeeNames);
   if (tab === 'transactions') renderTransactions(); else render();
+});
+// Jump to the next red (needs money) row, wrapping round. Used by the "needs money" line and the J key.
+function jumpToNeed() {
+  const rows = [...document.querySelectorAll('#tab-budgets tr.cat.flag-warn, #tab-budgets tr.cat.flag-bad')]; if (!rows.length) return;
+  const mid = innerHeight / 2, r = rows.find(x => x.getBoundingClientRect().top > mid + 20) || rows[0];
+  r.scrollIntoView({behavior: 'smooth', block: 'center'}); r.animate([{outline: '3px solid var(--bad)'}, {outline: '3px solid transparent'}], {duration: 1500});
+}
+// Keyboard shortcuts (not while typing or with a window open): N adds a transaction, / searches, J jumps to the next red row
+document.addEventListener('keydown', e => {
+  if (e.ctrlKey || e.metaKey || e.altKey || e.target.closest('input, textarea, select, [contenteditable]') || document.querySelector('dialog[open]')) return;
+  const k = e.key.toLowerCase();
+  if (k === 'n') { e.preventDefault(); openAddTx(); }
+  else if (k === '/') { e.preventDefault(); if (tab !== 'transactions') { tab = 'transactions'; render(); } const q = $('#txQ'); if (q) q.focus(); }
+  else if (k === 'j' && tab === 'budgets') { e.preventDefault(); jumpToNeed(); }
 });
 // Undo button, and Ctrl+Z when you're not typing in a box
 $('#undoBtn').onclick = undo;
