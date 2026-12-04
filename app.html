@@ -4672,6 +4672,7 @@ function renderBudgets() {
     if (d && d.cls === 'due-short') return {cls: 'bad', label: '! ' + d.label, tip: d.tip, amt: d.amt};
     const r = FP && FP.by[c], late = r ? r.late.filter(l => l.x.tier <= 2) : [], amt = round2(late.reduce((s, l) => s + l.amount, 0));
     if (amt > 0.005) return {cls: 'warn', label: `! ${fmt2(amt)} ${late.some(l => !l.date) ? 'short' : 'late'}`, tip: `${fmt2(amt)} won't be in by the due date.`, amt};
+    if (r && r.now > 0.005 && !paidByPay(FP, c)) return {cls: 'warn', label: `Assign ${fmt2(r.now)}`, tip: `The plan puts ${fmt2(r.now)} in this now.`, amt: r.now}; // money to put in now: shown on the row so you needn't open it
     return null;
   };
   // Spending pace (this month only, everyday and fun categories that aren't bills or fixed costs): "fast" when you've used more of its
