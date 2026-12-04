@@ -4103,11 +4103,19 @@ function amountMenu(anchor, total, onPick) {
   setTimeout(() => { document.addEventListener('click', close); document.addEventListener('keydown', close); }, 0);
   menu.firstElementChild.focus();
 }
+// How much of `amt` Ready to Assign can really cover this month (never more than it holds). Says so when it holds nothing.
+function rtaCap(m, amt, quiet) {
+  const left = Math.max(0, computePlan(m).by[m].rta || 0), got = round2(Math.min(amt, left));
+  if (got < 0.005 && !quiet) toast('Ready to Assign is $0.00, so there is nothing to add. Use Move money or Take from another category.', 5000);
+  return got < 0.005 ? 0 : got;
+}
 function assignPlanNow(m, FP, only) {
-  let total = 0;
+  let total = 0, short = false;
   for (const [c, r] of Object.entries(FP.by)) if (r.now > 0.005 && (!only || only === c)) {
-    setAssigned(m, c, round2(((plan.assigned[m] || {})[c] || 0) + r.now)); total = round2(total + r.now);
+    const g = rtaCap(m, r.now, true); if (g < r.now) short = true; if (!g) continue;
+    setAssigned(m, c, round2(((plan.assigned[m] || {})[c] || 0) + g)); total = round2(total + g);
   }
+  if (!total && short) toast('Ready to Assign is $0.00, so there is nothing to add. Use Move money or Take from another category.', 5000);
   if (total) toast(only ? `Assigned ${fmt2(total)} to ${only}` : `Assigned ${fmt2(total)} from Ready to Assign, as planned`);
 }
 
@@ -4281,8 +4289,15 @@ function cardLineHTML() { // a credit card account: what's owed on it, and wheth
     const have = cat ? ((plan.assigned[mm] || {})[cat] || 0) : 0, need = sg ? round2(sg.payNow - have) : 0;
     const alloc = sg && cat ? (need > 0.005 ? `<button type="button" class="btn sm primary" data-allocpay="${round2(need)}" data-alloccat="${esc(cat)}" title="Put the pay-off plan's ${fmt2(sg.payNow)} into the ${esc(cat)} category for this month.">Allocate ${fmt2(need)}</button><button type="button" class="btn sm primary amt-more" data-allocmenu="${round2(need)}" data-alloccat="${esc(cat)}" title="Choose how much: all, 75%, 50% or 25%" aria-label="Choose how much">▾</button>` : `<span class="muted">${fmt2(sg.payNow)} allocated ✓</span>`) : '';
     const stats = `<span>Owed <b>${fmt2(owed)}</b></span>${cp ? `<span>Set aside <b>${fmt2(cp.pot)}</b></span>${cp.short > 0.005 ? `<span>Not covered yet <b>${fmt2(cp.short)}</b></span>` : ''}` : ''}`;
+    const rtaLeft = cp ? Math.max(0, round2(P.by[mm].rta + cp.back)) : 0;
+    const payAmt = sg ? sg.payNow : cp ? cp.pot : owed; // what "Pay card" will offer
+    const cover = cp && cat && cp.short > 0.005 ? `<button type="button" class="btn sm" data-allocpay="${cp.short}" data-alloccat="${esc(cat)}" title="Put the rest of what you owe (${fmt2(cp.short)}) into ${esc(cat)}, as far as Ready to Assign allows.">Cover the rest ${fmt2(cp.short)}</button>` : '';
+    const warns = [];
+    if (cp && cat && payAmt > cp.pot + 0.005) warns.push(`Only ${fmt2(cp.pot)} is set aside for the card, so paying ${fmt2(Math.min(owed, payAmt))} takes more than that.`);
+    if (cp && cat && cp.short > 0.005 && rtaLeft < cp.short - 0.005) warns.push(`Ready to Assign only has ${fmt2(rtaLeft)}. <button type="button" class="btn sm" data-cardmove="${esc(cat)}">Move money in</button> from another category to cover the rest.`);
+    const warnHtml = warns.length ? `<div class="cnote" style="color:var(--warn,#e0a030);margin-top:4px">${warns.join(' ')}</div>` : '';
     const note = planned ? `A card is for covering over time. Your pay-off plan is a suggestion: pay more or less when you need to.` : `<b>No repayment is planned yet.</b> Set up a pay-off plan, or add a bill that pays the card back.`;
-    return `<div class="callout${planned ? '' : ' over'}"><div class="ctext"><div class="cstats"><b>Credit card</b>${stats}</div><div class="muted cnote">${note}</div></div><div class="cctl">${alloc}${pay}</div><div class="cctl csub">${switches}${poBtns}</div></div>`;
+    return `<div class="callout${planned ? '' : ' over'}"><div class="ctext"><div class="cstats"><b>Credit card</b>${stats}</div><div class="muted cnote">${note}</div>${warnHtml}</div><div class="cctl">${alloc}${cover}${pay}</div><div class="cctl csub">${switches}${poBtns}</div></div>`;
   }
   const bank = round2(accounts.filter(a => !cards.includes(a)).reduce((s, a) => s + (acctBalance(a.id, d) || 0), 0));
   return `<div class="callout"><div class="ctext"><b>Credit card:</b> you owe ${fmt2(owed)}. ${bank >= owed - 0.005 ? `Your other accounts hold ${fmt2(bank)}, so paying it off is covered.` : `Your other accounts hold ${fmt2(bank)}, which is <b>${fmt2(owed - bank)} short</b> of paying it off.`} <span class="muted">Card spending already comes out of its category.</span></div>${ctl}</div>`;
@@ -4296,15 +4311,27 @@ function cardPot(row, m) {
   const pot = KIND['Credit Card'] ? Math.min(owed, Math.max(0, round2(row.available['Credit Card'] || 0))) : 0; // what you've put in the card's own category
   return {owed, back: round2(owed + (row.cardPaid || 0)), unfunded: 0, pot, short: round2(owed - pot)}; // back: Ready to Assign doesn't lose the card debt, only the money you assign to the card
 }
+// Put `amt` into the card's category, but only what Ready to Assign (as shown, with the card debt added back) can cover
+function allocToCard(m, c, amt) {
+  const row = computePlan(m).by[m], cp = cardPot(row, m), left = Math.max(0, round2(cp ? row.rta + cp.back : row.rta)), g = round2(Math.min(amt, left));
+  if (g < 0.005) { toast('Ready to Assign is $0.00, so there is nothing to allocate. Move money in from another category first.', 5000); return; }
+  setAssigned(m, c, round2(((plan.assigned[m] || {})[c] || 0) + g)); refresh();
+  toast(g < amt - 0.005 ? `Allocated ${fmt2(g)} to ${c} (all that was left in Ready to Assign)` : `Allocated ${fmt2(g)} to ${c}`);
+}
 document.addEventListener('click', e => { // the ▾ beside "Allocate": all / 75% / 50% / 25% of it
   const b = e.target.closest && e.target.closest('[data-allocmenu]'); if (!b) return;
   const m = thisMonth(), c = b.dataset.alloccat;
-  amountMenu(b, +b.dataset.allocmenu, amt => { setAssigned(m, c, round2(((plan.assigned[m] || {})[c] || 0) + amt)); refresh(); toast(`Allocated ${fmt2(amt)} to ${c}`); });
+  amountMenu(b, +b.dataset.allocmenu, amt => allocToCard(m, c, amt));
 });
 document.addEventListener('click', e => { // "Allocate": put the pay-off plan's amount into the card category for this month
   const b = e.target.closest && e.target.closest('[data-allocpay]'); if (!b) return;
-  const m = thisMonth(), c = b.dataset.alloccat, amt = +b.dataset.allocpay;
-  setAssigned(m, c, round2(((plan.assigned[m] || {})[c] || 0) + amt)); refresh(); toast(`Allocated ${fmt2(amt)} to ${c}`);
+  allocToCard(thisMonth(), b.dataset.alloccat, +b.dataset.allocpay);
+});
+document.addEventListener('click', e => { // "Move money in": open Move money, aimed at the card's category
+  const b = e.target.closest && e.target.closest('[data-cardmove]'); if (!b) return;
+  const m = thisMonth(), P = computePlan(m), c = b.dataset.cardmove;
+  const from = P.budgetCats.filter(x => x !== c).sort((x, y) => (P.by[m].available[y] || 0) - (P.by[m].available[x] || 0))[0] || '__RTA';
+  openMove(m, P, {from, to: c});
 });
 document.addEventListener('click', e => { // "Pay card": a transfer from your bank account to the card
   const b = e.target.closest && e.target.closest('[data-paycard]'); if (!b) return;
@@ -4313,6 +4340,7 @@ document.addEventListener('click', e => { // "Pay card": a transfer from your ba
   const mm = thisMonth(), P = computePlan(mm), cp = P && P.by[mm] ? cardPot(P.by[mm], mm) : null, s = card.payoff ? poState(card) : null;
   const owed = round2(Math.max(0, -(acctBalance(card.id, dataEnd()) || 0)));
   const amt = Math.min(owed, s && !s.err && s.payNow > 0 ? s.payNow : cp ? cp.pot : owed); // the plan's payment if there is one, else what's set aside
+  if (cp && amt > cp.pot + 0.005) toast(`Only ${fmt2(cp.pot)} is set aside for the card. This pays ${fmt2(amt)}; allocate more first if you want it covered.`, 7000);
   openAddTx({amount: Math.max(0, amt), out: true, payee: `Transfer to ${card.name}`, date: todayStr(), cat: '', acct: bank ? bank.id : '', other: card.id});
 });
 document.addEventListener('change', e => { // the "paying this card off over time" switch
@@ -5005,14 +5033,14 @@ function renderBudgets() {
       const c = am.dataset.cat, kind = am.dataset.amtmenu;
       amountMenu(am, +am.dataset.amt, amt => {
         if (kind === 'take') takeFrom(m, am.dataset.from, c, amt);
-        else { setAssigned(m, c, round2(((plan.assigned[m] || {})[c] || 0) + amt)); toast(`Added ${fmt2(amt)} to ${c}`); }
+        else { const g = rtaCap(m, amt); if (g) { setAssigned(m, c, round2(((plan.assigned[m] || {})[c] || 0) + g)); toast(`Added ${fmt2(g)} to ${c}`); } }
         renderBudgets();
       });
       return;
     }
     const sg = e.target.closest('[data-sugg]');
     const op = e.target.closest('[data-opt]');
-    if (op) { const FPo = fundingPlan(m, computePlan(m)), tn = FPo && FPo.topNext[op.dataset.opt]; if (tn && tn.opt > 0.005) { setAssigned(m, op.dataset.opt, round2(((plan.assigned[m] || {})[op.dataset.opt] || 0) + tn.opt)); toast(`Put aside ${fmt2(tn.opt)} in ${op.dataset.opt} for next week`); } renderBudgets(); return; }
+    if (op) { const FPo = fundingPlan(m, computePlan(m)), tn = FPo && FPo.topNext[op.dataset.opt]; const g = tn && rtaCap(m, tn.opt); if (g) { setAssigned(m, op.dataset.opt, round2(((plan.assigned[m] || {})[op.dataset.opt] || 0) + g)); toast(`Put aside ${fmt2(g)} in ${op.dataset.opt} for next week`); } renderBudgets(); return; }
     if (sg) { assignPlanNow(m, fundingPlan(m, computePlan(m)), sg.dataset.sugg); renderBudgets(); return; }
     const tk = e.target.closest('[data-take]');
     if (tk) { takeFrom(m, tk.dataset.take, tk.dataset.to, +tk.dataset.amt); renderBudgets(); return; }
@@ -6070,10 +6098,13 @@ function drawCatOverview() {
     for (const l of r.late.filter(l => l.x.tier > 2)) lines.push(['warn', `${fmt2(l.amount)} for ${planWhat(l.x)} won't fit after bills and essentials`]);
   }
   if (!lines.length) lines.push(['good', '✓ Nothing needed right now']);
-  const amts = need > 0.005 ? [['All', 1], ['75%', .75], ['50%', .5], ['25%', .25]].map(([l, p]) => [l, round2(need * p)]).filter(a => a[1] > 0.005) : [];
+  const rta = Math.max(0, row.rta || 0); // never offer more than Ready to Assign holds
+  const amts = need > 0.005 && rta > 0.005 ? [['All', 1], ['75%', .75], ['50%', .5], ['25%', .25]].map(([l, p]) => [l, round2(Math.min(need * p, rta))]).filter(a => a[1] > 0.005).filter((a, i, arr) => arr.findIndex(b => b[1] === a[1]) === i) : [];
+  const noRta = need > 0.005 && rta <= 0.005;
   $('#coTitle').textContent = c;
   $('#coBody').innerHTML = `<div class="co-av"><b>${fmt2(av)}</b><span class="muted">available · ${fmt2(row.assigned[c] || 0)} assigned · ${fmt2(spent)} spent in ${monthLabel(m)}</span></div>
     <ul class="co-lines">${lines.map(([k, t]) => `<li class="${k}">${t}</li>`).join('')}</ul>
+    ${noRta && !(r && r.moves.length) ? `<p class="muted" style="font-size:12px;margin:10px 0 0">Ready to Assign is $0.00, so there's nothing to add. Use <b>Move money</b> to take some from another category.</p>` : ''}
     ${amts.length || (r && r.moves.length) ? `<div class="co-sec">Add money</div><div class="btnlist">${amts.map(([l, a]) => `<button type="button" class="btn sm" data-coamt="${a}">${l} ${fmt2(a)}</button>`).join('')}${r.moves.map(mv => `<button type="button" class="btn sm take" data-cotake="${esc(mv.from)}" data-amt="${mv.amount}">Take ${fmt2(mv.amount)} from ${esc(mv.from)}</button>`).join('')}</div>${amts.length ? `<p class="muted" style="font-size:12px;margin:6px 0 0">From Ready to Assign (${fmt2(Math.max(0, row.rta))} available).</p>` : ''}` : ''}
     <div class="co-sec">More</div>
     <div class="btnlist"><button type="button" class="btn sm" data-coact="tx">Transactions</button><button type="button" class="btn sm" data-coact="add">Add a transaction</button><button type="button" class="btn sm" data-coact="move">Move money</button><button type="button" class="btn sm" data-coact="settings">Settings</button></div>`;
