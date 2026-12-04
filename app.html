@@ -3518,9 +3518,9 @@ const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Frida
 const spendCheckOf = c => {
   const s = (plan.spendCheck || {})[c], tg = plan.targets[c] || {};
   if (s && s.every === 'off') return null;
-  const every = s ? s.every : KIND[c] === 'expense' ? 'weekly' : null;
-  if (every !== 'weekly' && every !== 'fortnightly') return null;
-  const len = every === 'weekly' ? 7 : 14, from = s && /^\d{4}-\d{2}-\d{2}$/.test(s.from || '') ? s.from : null;
+  const every = s ? s.every : /^rates$/i.test(c) ? 'quarterly' : KIND[c] === 'expense' ? 'weekly' : null; // Rates are paid quarterly
+  if (every !== 'weekly' && every !== 'fortnightly' && every !== 'quarterly') return null;
+  const len = every === 'weekly' ? 7 : every === 'fortnightly' ? 14 : 91, from = s && /^\d{4}-\d{2}-\d{2}$/.test(s.from || '') ? s.from : null;
   const day = s && Number.isInteger(s.day) ? s.day : Number.isInteger(tg.day) ? tg.day : SETTINGS.weekStartDay;
   let limit = s && s.limit > 0 ? s.limit : null;
   // Only a weekly target sets a limit by itself: a monthly one is usually a bill paid once a month, so splitting it into weeks
@@ -3543,6 +3543,17 @@ const spendBlocks = (c, m) => {
   const S = spendCheckOf(c); if (!S) return null;
   const first = m + '-01', last = addDays(addMonths(m, 1) + '-01', -1), today = todayStr(), out = [], adj = (plan.spendAdj || {})[c] || {};
   const bills = allBills().filter(b => b.out && !b.done && b.cat === c); // its bills still to pay, to show in the week they come out
+  if (S.every === 'quarterly') { // the four calendar quarters of the year on show
+    const y = m.slice(0, 4);
+    for (let q = 0; q < 4; q++) {
+      const s = `${y}-${String(q * 3 + 1).padStart(2, '0')}-01`, e = addDays(addMonths(s.slice(0, 7), 3) + '-01', -1), future = s > today, extra = round2(adj[s] || 0);
+      let bank = 0; if (!future) for (const t of txns) if (t.date >= s && t.date <= e && !isInternal(t)) for (const p of partsOf(t)) if (p.cat === c) bank -= p.amount;
+      bank = round2(bank); const spent = round2(bank + extra);
+      const due = e < today ? [] : bills.flatMap(b => billDates(b, s, e).map(d => ({name: b.name, date: d, amount: billAmtOn(b, d), outside: b.outside}))).sort((x, y) => x.date < y.date ? -1 : x.date > y.date ? 1 : 0);
+      out.push({s, e, bank, extra, spent, future: future && !extra, cur: s <= today && today <= e, over: S.limit != null && spent > S.limit + 0.005, due, dueSum: round2(due.reduce((n, x) => n + x.amount, 0))});
+    }
+    return {...S, blocks: out};
+  }
   let s;
   if (S.len === 7) s = nextOnWeekday(first, S.day);
   else { const a = S.from || nextOnWeekday(first, S.day); s = addDays(a, Math.ceil(daysBetween(a, first) / 14) * 14); }
@@ -3555,19 +3566,19 @@ const spendBlocks = (c, m) => {
 };
 const spendStripHTML = (c, m) => {
   const B = spendBlocks(c, m); if (!B || !B.blocks.length) return '';
-  const word = B.len === 7 ? 'week' : 'fortnight';
+  const word = B.every === 'quarterly' ? 'quarter' : B.len === 7 ? 'week' : 'fortnight';
   return `<span class="wkstrip" aria-label="Spending each ${word}">${B.blocks.map(b => {
     const cls = (b.future ? 'fut' : b.over ? 'over' : B.limit == null ? 'nolim' : 'ok') + (b.future && b.dueSum > 0.005 ? ' due' : '');
     const dueTip = b.due.length ? ` Due${b.future ? '' : ' still'}: ${b.due.map(x => `${x.name} ${fmt2(x.amount)} on ${dayLabel(x.date)}${x.outside ? ' (paid from the offset)' : ''}`).join(', ')}.` : '';
     const tip = `${shortDay(b.s)} – ${shortDay(b.e)}: ${b.future ? (b.due.length ? 'coming up' : 'not started yet') : `spent ${fmt2(b.spent)}`}${b.extra ? ` (${fmt2(b.bank)} from the bank ${b.extra > 0 ? '+' : '−'} ${fmt2(Math.abs(b.extra))} added by you)` : ''}${B.limit != null ? ` of ${fmt2(B.limit)}${b.over ? `, over by ${fmt2(b.spent - B.limit)}` : ''}` : ''}${b.cur ? ` · this ${word}` : ''}.${dueTip} Click to add or change an amount.`;
     const main = b.future ? (b.dueSum > 0.005 ? `<span>${fmt(b.dueSum)}<i class="wkduew"> due</i></span>` : '–') : fmt(b.spent);
-    return `<button type="button" class="wkb ${cls}${b.cur ? ' cur' : ''}" data-wkadj="${esc(c)}" data-wks="${b.s}" title="${esc(tip)}"><small>${shortDay(b.s)}</small>${main}${!b.future && b.dueSum > 0.005 ? `<small class="wkdueln">+${fmt(b.dueSum)} due</small>` : ''}${b.extra ? '<i class="wkadj">✎</i>' : ''}</button>`;
+    return `<button type="button" class="wkb ${cls}${b.cur ? ' cur' : ''}" data-wkadj="${esc(c)}" data-wks="${b.s}" title="${esc(tip)}"><small>${B.every === 'quarterly' ? 'Q' + (+b.s.slice(5, 7) + 2) / 3 + ' ' + b.s.slice(0, 4) : shortDay(b.s)}</small>${main}${!b.future && b.dueSum > 0.005 ? `<small class="wkdueln">+${fmt(b.dueSum)} due</small>` : ''}${b.extra ? '<i class="wkadj">✎</i>' : ''}</button>`;
   }).join('')}</span>`;
 };
 // Click a block: add money spent that isn't in the bank (or take some off). Asks for the extra, not the total.
 const editSpendBlock = (c, s, m) => {
   const B = spendBlocks(c, m), b = B && B.blocks.find(x => x.s === s); if (!b) return;
-  const v = prompt(`${c}, ${B.len === 7 ? 'week' : 'fortnight'} from ${shortDay(b.s)} to ${shortDay(b.e)}\nFrom the bank: ${fmt2(b.bank)}\n\nAdd spending that isn't in the bank (e.g. 180 paid on another card). Use -20 to take some off. Leave empty or 0 to clear.`, b.extra ? String(b.extra) : '');
+  const v = prompt(`${c}, ${B.every === 'quarterly' ? 'quarter' : B.len === 7 ? 'week' : 'fortnight'} from ${shortDay(b.s)} to ${shortDay(b.e)}\nFrom the bank: ${fmt2(b.bank)}\n\nAdd spending that isn't in the bank (e.g. 180 paid on another card). Use -20 to take some off. Leave empty or 0 to clear.`, b.extra ? String(b.extra) : '');
   if (v === null) return;
   const n = round2(parseFloat(String(v).replace(/[$,\s]/g, '')) || 0);
   plan.spendAdj = plan.spendAdj || {}; const o = plan.spendAdj[c] || (plan.spendAdj[c] = {});
@@ -5227,10 +5238,10 @@ function categoryHTML(c, m, P, row, t, FP) {
     return `<div class="card"><h2>Spend check</h2>
     <p class="muted" style="font-size:13px;margin:0 0 6px">Shows a block on the Budget row for each week or fortnight, with what you spent in it: green within the limit, red over.</p>
     <div style="display:grid;gap:8px">
-      <label>How often <select id="scEvery">${[['off', 'Off'], ['weekly', 'Weekly'], ['fortnightly', 'Fortnightly']].map(([v, l]) => `<option value="${v}"${ev === v ? ' selected' : ''}>${l}</option>`).join('')}</select></label>
+      <label>How often <select id="scEvery">${[['off', 'Off'], ['weekly', 'Weekly'], ['fortnightly', 'Fortnightly'], ['quarterly', 'Quarterly']].map(([v, l]) => `<option value="${v}"${ev === v ? ' selected' : ''}>${l}</option>`).join('')}</select></label>
       <label id="scDayWrap">Week starts on <select id="scDay">${WEEKDAYS.map((d, i) => `<option value="${i}"${day === i ? ' selected' : ''}>${d}</option>`).join('')}</select></label>
       <label id="scFromWrap">A fortnight starts on <input type="date" id="scFrom" value="${raw.from || weekStartOn(todayStr(), day)}"></label>
-      <label>Limit each <span id="scWord">${ev === 'fortnightly' ? 'fortnight' : 'week'}</span> $ <input type="number" id="scLim" min="0" step="0.01" style="width:110px" value="${raw.limit > 0 ? raw.limit : ''}" placeholder="${S && S.auto ? S.limit.toFixed(2) + ' (target)' : 'none'}"></label>
+      <label>Limit each <span id="scWord">${ev === 'fortnightly' ? 'fortnight' : ev === 'quarterly' ? 'quarter' : 'week'}</span> $ <input type="number" id="scLim" min="0" step="0.01" style="width:110px" value="${raw.limit > 0 ? raw.limit : ''}" placeholder="${S && S.auto ? S.limit.toFixed(2) + ' (target)' : 'none'}"></label>
       <div><button class="btn sm primary" id="scSave">Save spend check</button></div>
     </div></div>`; })()}
   <div class="card"><h2>Priority</h2>
@@ -5291,14 +5302,14 @@ function bindCategory(c, m, P, row) {
     savePlan(); renderBudgets();
   };
   if ($('#tgUse')) $('#tgUse').onclick = () => { useSuggested(c, m, P); renderBudgets(); };
-  const scShow = () => { const v = $('#scEvery').value; $('#scDayWrap').style.display = v === 'weekly' ? '' : 'none'; $('#scFromWrap').style.display = v === 'fortnightly' ? '' : 'none'; $('#scWord').textContent = v === 'fortnightly' ? 'fortnight' : 'week'; };
+  const scShow = () => { const v = $('#scEvery').value; $('#scDayWrap').style.display = v === 'weekly' ? '' : 'none'; $('#scFromWrap').style.display = v === 'fortnightly' ? '' : 'none'; $('#scWord').textContent = v === 'fortnightly' ? 'fortnight' : v === 'quarterly' ? 'quarter' : 'week'; };
   $('#scEvery').onchange = scShow; scShow();
   $('#scSave').onclick = () => {
     const every = $('#scEvery').value, lim = round2(parseFloat($('#scLim').value) || 0), from = $('#scFrom').value, extra = lim > 0 ? {limit: lim} : {};
     plan.spendCheck = plan.spendCheck || {};
     if (every === 'off') plan.spendCheck[c] = {every}; // kept, since every spending category is on unless turned off
-    else plan.spendCheck[c] = every === 'weekly' ? {every, day: +$('#scDay').value, ...extra} : {every, ...(/^\d{4}-\d{2}-\d{2}$/.test(from) ? {from} : {}), ...extra};
-    savePlan(); renderBudgets(); toast(every === 'off' ? `Spend check off for ${c}` : `${c}: showing spending each ${every === 'weekly' ? 'week' : 'fortnight'}`);
+    else plan.spendCheck[c] = every === 'weekly' ? {every, day: +$('#scDay').value, ...extra} : every === 'quarterly' ? {every, ...extra} : {every, ...(/^\d{4}-\d{2}-\d{2}$/.test(from) ? {from} : {}), ...extra};
+    savePlan(); renderBudgets(); toast(every === 'off' ? `Spend check off for ${c}` : `${c}: showing spending each ${every === 'weekly' ? 'week' : every === 'quarterly' ? 'quarter' : 'fortnight'}`);
   };
   const del = $('#insDel');
   if (del) del.onclick = () => openDelete(c);
