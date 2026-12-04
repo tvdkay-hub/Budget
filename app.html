@@ -756,7 +756,8 @@ body.printing #report .btn.primary { background: #2a78d6; color: #fff; }
   .fcscroll td:first-child { white-space: normal !important; }
   .pill { min-width: 0; padding: 2px 7px; }
   .cmeta, table.plan.lite .cmeta { display: block; } /* phones: bar on its own line, words underneath */
-  .wkstrip { float: none; display: flex; margin: 0 0 4px; } .wkb { flex: 1; min-width: 0; }
+  .wkstrip { display: none; } /* phones: the pay-date boxes live in the row's overview (tap the row) */
+  .cmeta .pills > .ipill:nth-child(n+2) { display: none; } /* ... and only the first status pill shows under the bar */
   .cmeta .tbar { display: block; width: 100%; margin: 6px 0 4px; }
   .cmeta .btn.sugg, .cmeta .btn.take { padding: 3px 8px; font-size: 12px; margin-top: 2px; }
   /* Bills: leave out "Per year" and "Category" */
