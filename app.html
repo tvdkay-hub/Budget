@@ -165,6 +165,7 @@ table.plan.lite .cmeta { display: flex; }
 /* Info pills on a budget row: soft, filled, no border, so they don't look like the outlined buttons */
 .pills { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; }
 .pills > .wsugg { display: contents; }
+.cmeta .pills { display: none; } /* the chips live in the category's pop-up (click the row) */
 .ipill, .rowflag { text-transform: uppercase; letter-spacing: .04em; }
 .ipill { display: inline-block; padding: 1px 9px; border-radius: 999px; font-size: 11px; line-height: 1.6; white-space: nowrap; color: var(--text-secondary, inherit); background: color-mix(in srgb, var(--border) 60%, transparent); }
 .ipill b { font-weight: 600; }
@@ -757,7 +758,7 @@ body.printing #report .btn.primary { background: #2a78d6; color: #fff; }
   .pill { min-width: 0; padding: 2px 7px; }
   .cmeta, table.plan.lite .cmeta { display: block; } /* phones: bar on its own line, words underneath */
   .wkstrip { display: none; } /* phones: the pay-date boxes live in the row's overview (tap the row) */
-  .cmeta .pills > .ipill:nth-child(n+2) { display: none; } /* ... and only the first status pill shows under the bar */
+ 
   .cmeta .tbar { display: block; width: 100%; margin: 6px 0 4px; }
   .cmeta .btn.sugg, .cmeta .btn.take { padding: 3px 8px; font-size: 12px; margin-top: 2px; }
   /* Bills: leave out "Per year" and "Category" */
@@ -6102,12 +6103,15 @@ function drawCatOverview() {
     for (const l of r.late.filter(l => l.x.tier > 2)) lines.push(['warn', `${fmt2(l.amount)} for ${planWhat(l.x)} won't fit after bills and essentials`]);
   }
   if (!lines.length) lines.push(['good', '✓ Nothing needed right now']);
+  const rowEl = [...document.querySelectorAll('tr.cat')].find(t => t.dataset.cat === c); // the chips hidden on the row (status, due dates, plan) are listed here instead
+  const facts = rowEl ? [...rowEl.querySelectorAll('.cmeta .pills .ipill')].map(e => e.textContent.trim()).filter(Boolean) : [];
   const rta = Math.max(0, row.rta || 0); // never offer more than Ready to Assign holds
   const amts = need > 0.005 && rta > 0.005 ? [['All', 1], ['75%', .75], ['50%', .5], ['25%', .25]].map(([l, p]) => [l, round2(Math.min(need * p, rta))]).filter(a => a[1] > 0.005).filter((a, i, arr) => arr.findIndex(b => b[1] === a[1]) === i) : [];
   const noRta = need > 0.005 && rta <= 0.005;
   $('#coTitle').textContent = c;
   $('#coBody').innerHTML = `<div class="co-av"><b>${fmt2(av)}</b><span class="muted">available · ${fmt2(row.assigned[c] || 0)} assigned · ${fmt2(spent)} spent in ${monthLabel(m)}</span></div>
     <ul class="co-lines">${lines.map(([k, t]) => `<li class="${k}">${t}</li>`).join('')}</ul>
+    ${facts.length ? `<ul class="co-facts muted" style="margin:8px 0 0;padding-left:18px;font-size:13px">${facts.map(f => `<li>${esc(f)}</li>`).join('')}</ul>` : ''}
     ${noRta && !(r && r.moves.length) ? `<p class="muted" style="font-size:12px;margin:10px 0 0">You have no unassigned money left (Ready to Assign is $0.00). To fix this now, use <b>Move money</b> to borrow from another category.</p>` : ''}
     ${amts.length || (r && r.moves.length) ? `<div class="co-sec">Add money</div><div class="btnlist">${amts.map(([l, a]) => `<button type="button" class="btn sm" data-coamt="${a}">${l} ${fmt2(a)}</button>`).join('')}${r.moves.map(mv => `<button type="button" class="btn sm take" data-cotake="${esc(mv.from)}" data-amt="${mv.amount}">Take ${fmt2(mv.amount)} from ${esc(mv.from)}</button>`).join('')}</div>${amts.length ? `<p class="muted" style="font-size:12px;margin:6px 0 0">From Ready to Assign (${fmt2(Math.max(0, row.rta))} available).</p>` : ''}` : ''}
     <div class="co-sec">More</div>
