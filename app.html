@@ -174,6 +174,14 @@ table.plan.lite .cmeta { display: flex; }
 button.rowflag, button.amt-more { border: 0; font-family: inherit; cursor: pointer; }
 button.rowflag:hover { filter: brightness(1.15); }
 .btn.amt-more { padding: 1px 5px; margin-left: -4px; font-size: 12px; }
+.co-av { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; margin-bottom: 10px; }
+.co-av b { font-size: 26px; }
+.co-lines { display: grid; gap: 6px; margin: 0 0 12px; padding: 0; list-style: none; }
+.co-lines li { padding: 7px 10px; border-radius: 8px; background: var(--surface-3); border-left: 3px solid var(--border-strong); font-size: 14px; }
+.co-lines li.bad { border-left-color: var(--bad); }
+.co-lines li.warn { border-left-color: #d9a441; }
+.co-lines li.good { border-left-color: var(--good); }
+.co-sec { margin: 12px 0 6px; font-size: 12px; text-transform: uppercase; letter-spacing: .05em; opacity: .7; }
 .amenu { position: fixed; z-index: 1000; display: flex; flex-direction: column; min-width: 130px; padding: 4px; background: var(--surface, #1b2220); border: 1px solid var(--border); border-radius: 8px; box-shadow: 0 6px 20px rgba(0,0,0,.35); }
 .amenu button { display: flex; justify-content: space-between; gap: 16px; padding: 6px 10px; border: 0; border-radius: 6px; background: none; color: inherit; font: inherit; font-size: 13px; cursor: pointer; text-align: left; }
 .amenu button:hover, .amenu button:focus { background: color-mix(in srgb, var(--good) 18%, transparent); outline: none; }
@@ -1024,6 +1032,10 @@ try { var d = document.documentElement, th = localStorage.getItem('budget-theme'
   <p id="mtNote" class="mtnote" hidden></p>
   <div class="catlist" style="margin-top:0"><table id="mtTable"><thead><tr><th><button type="button" class="linkbtn" data-mtsort="date">Date</button></th><th><button type="button" class="linkbtn" data-mtsort="name">Description</button></th><th class="num"><button type="button" class="linkbtn" data-mtsort="amount">Amount</button></th></tr></thead><tbody id="mtBody"></tbody></table></div>
   <div class="row" style="justify-content:flex-end;margin-top:10px"><button type="button" class="btn sm" id="mtOpen" title="The same list on the Transactions tab, with search, filters and every tool">Show on Transactions tab</button></div>
+</dialog>
+<dialog id="catOvDlg" style="width:min(520px,94vw)">
+  <div class="row" style="justify-content:space-between;margin-bottom:6px"><h2 style="margin:0;font-size:18px" id="coTitle"></h2><button type="button" class="btn sm" data-coclose>✕ Close</button></div>
+  <div id="coBody"></div>
 </dialog>
 <dialog id="billDlg">
   <form method="dialog">
@@ -4651,7 +4663,7 @@ function renderBudgets() {
     const when = days <= 0 ? 'Due today' : days === 1 ? 'Due tomorrow' : `Due in ${days} days`;
     const pp = short > 0.005 && paidByPay(FP, c);
     if (pp) return {cls: 'due-ok', tip: `${when}. Your pay on ${dayLabel(pp)} covers it ✓`};
-    return short > 0.005 ? {cls: 'due-short', tip: `${when}, and ${fmt2(short)} short. Assign more to it.`, label: `${when.toLowerCase()}: ${fmt2(short)} short`, amt: round2(short)} : {cls: 'due-ok', tip: `${when}. The money's there ✓`};
+    return short > 0.005 ? {cls: 'due-short', tip: `${when}, and ${fmt2(short)} short.`, label: `${when.toLowerCase()}: ${fmt2(short)} short`, amt: round2(short)} : {cls: 'due-ok', tip: `${when}. The money's there ✓`};
   };
   // A bill or essential that won't be covered: a badge by its name and a coloured edge on its row (red = due within a few days and short, amber = short or late later in the month)
   const flagOf = c => {
@@ -4659,7 +4671,7 @@ function renderBudgets() {
     const d = dueOf(c);
     if (d && d.cls === 'due-short') return {cls: 'bad', label: '! ' + d.label, tip: d.tip, amt: d.amt};
     const r = FP && FP.by[c], late = r ? r.late.filter(l => l.x.tier <= 2) : [], amt = round2(late.reduce((s, l) => s + l.amount, 0));
-    if (amt > 0.005) return {cls: 'warn', label: `! ${fmt2(amt)} ${late.some(l => !l.date) ? 'short' : 'late'}`, tip: planTip(r), amt};
+    if (amt > 0.005) return {cls: 'warn', label: `! ${fmt2(amt)} ${late.some(l => !l.date) ? 'short' : 'late'}`, tip: `${fmt2(amt)} won't be in by the due date.`, amt};
     return null;
   };
   // Spending pace (this month only, everyday and fun categories that aren't bills or fixed costs): "fast" when you've used more of its
@@ -4824,7 +4836,7 @@ function renderBudgets() {
     else if (av > 0.005) pill = 'has';
     const fl = flagOf(c);
     return `<tr class="cat${selCat === c ? ' sel' : ''}${fl ? ' flag-' + fl.cls : ''}" data-cat="${esc(c)}">
-      <td>${spendStripHTML(c, m)}<button type="button" class="catname" data-catpick="${esc(c)}" title="Show this month's transactions">${esc(c)}</button>${isHidden(c) ? ' <span class="tbadge" title="You hid this category, but something happened in it this month, so it\'s showing. It will hide itself again next month if nothing else happens.">hidden</span>' : ''}${isFixed(c) ? ' <span class="tbadge" title="Comes out regardless: left out of your spending figures">fixed</span>' : ''}${FAMILY && t && t.outside ? `${ofInfo() ? ` <span class="muted offnow" title="What's left to draw in the offset today">Offset: <b>${fmt2(ofInfo().now)}</b> available</span>` : ''} <button type="button" class="btn sm" data-offavail title="Type what your bank says is available to draw in the offset now">Update offset</button>` : ''}${paceBadge(c)}${fl ? (fl.amt > 0.005 ? ` <button type="button" class="rowflag ${fl.cls}" data-amtmenu="assign" data-cat="${esc(c)}" data-amt="${fl.amt}" title="${esc(fl.tip)} Click to add some or all of it.">${esc(fl.label)} ▾</button>` : ` <span class="rowflag ${fl.cls}" title="${esc(fl.tip)}">${esc(fl.label)}</span>`) : ''}${metaOf(c, t)}</td>${colsOf(c, t)}
+      <td>${spendStripHTML(c, m)}<button type="button" class="catname" data-catpick="${esc(c)}" title="Open an overview of this category">${esc(c)}</button>${isHidden(c) ? ' <span class="tbadge" title="You hid this category, but something happened in it this month, so it\'s showing. It will hide itself again next month if nothing else happens.">hidden</span>' : ''}${isFixed(c) ? ' <span class="tbadge" title="Comes out regardless: left out of your spending figures">fixed</span>' : ''}${FAMILY && t && t.outside ? `${ofInfo() ? ` <span class="muted offnow" title="What's left to draw in the offset today">Offset: <b>${fmt2(ofInfo().now)}</b> available</span>` : ''} <button type="button" class="btn sm" data-offavail title="Type what your bank says is available to draw in the offset now">Update offset</button>` : ''}${paceBadge(c)}${fl ? (fl.amt > 0.005 ? ` <button type="button" class="rowflag ${fl.cls}" data-catpick="${esc(c)}" title="${esc(fl.tip)} Click for details.">${esc(fl.label)}</button>` : ` <span class="rowflag ${fl.cls}" title="${esc(fl.tip)}">${esc(fl.label)}</span>`) : ''}${metaOf(c, t)}</td>${colsOf(c, t)}
       <td class="num"><input type="text" inputmode="decimal" class="asg" data-asg="${esc(c)}" value="${row.assigned[c] ? row.assigned[c].toFixed(2) : ''}" placeholder="0.00" title="Type an amount. +50 adds, -20 takes away."></td>
       <td class="num">${fmt2(row.activity[c])}</td>
       <td class="num"><span class="pill ${pill}">${fmt2(av)}</span>${Math.abs(row.activity[c] || 0) >= 0.005 ? `<span class="mact">${row.activity[c] < 0 ? fmt2(-row.activity[c]) + ' spent' : fmt2(row.activity[c]) + ' in'}</span>` : ''}</td>
@@ -4996,7 +5008,7 @@ function renderBudgets() {
     const txo = e.target.closest('[data-txopen]'); // "Overspent since 12 Nov (Countdown)": open that payment
     if (txo) { const t = txns.find(x => x.id === txo.dataset.txopen); if (t) { if (t.split) openSplit(t); else openTxDlg(t); } return; }
     const pick = e.target.closest('[data-catpick]');
-    if (pick) { openMonthTx(pick.dataset.catpick, m); return; } // a category's name: just its transactions for the month
+    if (pick) { openCatOverview(pick.dataset.catpick, m); return; } // a category's name (or its short badge): the mini overview
     const pnl = e.target.closest('[data-catpanel]');
     if (pnl) { // the ⚙ button: open or close the side panel. From the keyboard, focus goes to the panel (or back to the button).
       const c = pnl.dataset.catpanel;
@@ -5007,7 +5019,7 @@ function renderBudgets() {
     }
     if (e.target.closest('input, button')) return;
     const tr = e.target.closest('tr[data-cat]');
-    if (tr) openMonthTx(tr.dataset.cat, m);
+    if (tr) openCatOverview(tr.dataset.cat, m);
   });
   if (selCat) bindCategory(selCat, m, P, row); else bindSummary(m, P);
 }
@@ -6024,6 +6036,48 @@ function drawMonthTx() {
   document.querySelectorAll('#mtTable [data-mtsort]').forEach(b => { const on = b.dataset.mtsort === key; b.textContent = b.textContent.replace(/ [▲▼]$/, '') + (on ? (dir < 0 ? ' ▼' : ' ▲') : ''); });
   $('#mtBody').innerHTML = rows.map(x => `<tr class="tdrow" data-tdopen="${esc(x.id)}" tabindex="0" role="button" title="See or change this transaction"><td class="muted" style="white-space:nowrap">${x.date.slice(8)}/${x.date.slice(5, 7)}</td><td>${esc(payeeName(x))}${x.split ? ' <span class="muted">(split)</span>' : ''}</td><td class="num ${x.amount > 0 ? 'pos' : ''}">${fmt2(x.amount)}</td></tr>`).join('');
 }
+// A category's mini overview: what it needs in a few plain lines, buttons to add money, and the other tools for it
+let coCat = null, coMonth = null;
+function drawCatOverview() {
+  const c = coCat, m = coMonth, P = computePlan(m), row = P.by[m], FP = fundingPlan(m, P), r = FP && FP.by[c];
+  const av = row.available[c] || 0, spent = -(row.activity[c] || 0);
+  const late = r ? r.late.filter(l => l.x.tier <= 2) : [], lateSum = round2(late.reduce((s, l) => s + l.amount, 0)), need = r ? round2(r.now + lateSum) : 0;
+  const lines = [];
+  if (av < -0.005) lines.push(['bad', `Overspent by ${fmt2(-av)}`]);
+  if (r) {
+    if (r.now > 0.005) lines.push(['warn', `Needs ${fmt2(r.now)} now`]);
+    for (const l of late) lines.push(['bad', `${planWhat(l.x)}: ${fmt2(l.amount)} ${l.date ? `can't be paid until ${dayLabel(l.date)}` : "isn't covered this month"}`]);
+    for (const l of r.later) lines.push(['good', `${fmt2(l.amount)} comes from pay on ${dayLabel(l.date)}`]);
+    for (const l of r.late.filter(l => l.x.tier > 2)) lines.push(['warn', `${fmt2(l.amount)} for ${planWhat(l.x)} won't fit after bills and essentials`]);
+  }
+  if (!lines.length) lines.push(['good', '✓ Nothing needed right now']);
+  const amts = need > 0.005 ? [['All', 1], ['75%', .75], ['50%', .5], ['25%', .25]].map(([l, p]) => [l, round2(need * p)]).filter(a => a[1] > 0.005) : [];
+  $('#coTitle').textContent = c;
+  $('#coBody').innerHTML = `<div class="co-av"><b>${fmt2(av)}</b><span class="muted">available · ${fmt2(row.assigned[c] || 0)} assigned · ${fmt2(spent)} spent in ${monthLabel(m)}</span></div>
+    <ul class="co-lines">${lines.map(([k, t]) => `<li class="${k}">${t}</li>`).join('')}</ul>
+    ${amts.length || (r && r.moves.length) ? `<div class="co-sec">Add money</div><div class="btnlist">${amts.map(([l, a]) => `<button type="button" class="btn sm" data-coamt="${a}">${l} ${fmt2(a)}</button>`).join('')}${r.moves.map(mv => `<button type="button" class="btn sm take" data-cotake="${esc(mv.from)}" data-amt="${mv.amount}">Take ${fmt2(mv.amount)} from ${esc(mv.from)}</button>`).join('')}</div>${amts.length ? `<p class="muted" style="font-size:12px;margin:6px 0 0">From Ready to Assign (${fmt2(Math.max(0, row.rta))} available).</p>` : ''}` : ''}
+    <div class="co-sec">More</div>
+    <div class="btnlist"><button type="button" class="btn sm" data-coact="tx">Transactions</button><button type="button" class="btn sm" data-coact="add">Add a transaction</button><button type="button" class="btn sm" data-coact="move">Move money</button><button type="button" class="btn sm" data-coact="settings">Settings</button></div>`;
+}
+function openCatOverview(c, m) {
+  coCat = c; coMonth = m; drawCatOverview();
+  const d = $('#catOvDlg'); if (!d.open) d.showModal();
+}
+$('#catOvDlg').addEventListener('click', e => {
+  const d = e.currentTarget, rc = d.getBoundingClientRect();
+  if (e.target === d && (e.clientX < rc.left || e.clientX > rc.right || e.clientY < rc.top || e.clientY > rc.bottom)) { d.close(); return; }
+  const b = e.target.closest('button'); if (!b) return;
+  const c = coCat, m = coMonth;
+  if ('coclose' in b.dataset) { d.close(); return; }
+  if (b.dataset.coamt) { const amt = +b.dataset.coamt; setAssigned(m, c, round2(((plan.assigned[m] || {})[c] || 0) + amt)); toast(`Added ${fmt2(amt)} to ${c}`); renderBudgets(); drawCatOverview(); return; }
+  if (b.dataset.cotake) { takeFrom(m, b.dataset.cotake, c, +b.dataset.amt); renderBudgets(); drawCatOverview(); return; }
+  const a = b.dataset.coact; if (!a) return;
+  d.close();
+  if (a === 'tx') openMonthTx(c, m);
+  else if (a === 'add') { openAddTx(); $('#atCat').value = resolveCat(c); atCatPicked = true; }
+  else if (a === 'move') openMove(m, computePlan(m), {from: '__RTA', to: c});
+  else if (a === 'settings') { selCat = c; renderBudgets(); showCatPanel(c); }
+});
 function openMonthTx(c, m) {
   mtCat = c; mtMonth = m; mtSort = {key: 'date', dir: -1}; mtNote = '';
   drawMonthTx();
