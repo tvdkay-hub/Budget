@@ -5013,18 +5013,6 @@ function renderBudgets() {
     const toEnd = () => setTimeout(() => { try { inp.setSelectionRange(inp.value.length, inp.value.length); } catch {} }, 0);
     inp.addEventListener('focus', toEnd);
     inp.addEventListener('pointerup', toEnd);
-    // Quick picks: a row of one-tap suggestions opens under the category while its box has the cursor (see quickPicks)
-    let qp = null;
-    inp.addEventListener('focus', () => {
-      el.querySelectorAll('tr.qprow').forEach(r => r.remove());
-      const tr = inp.closest('tr'); if (!tr) return;
-      const ps = quickPicks(c, m, P, row, ti[c], FP);
-      qp = document.createElement('tr'); qp.className = 'qprow'; qp.dataset.qcat = c;
-      qp.innerHTML = `<td colspan="9"><div class="qpicks">${ps.map(p => quickPickBtn(p, `data-qset="${p.to}"`)).join('')}<span class="qhint">${ps.length ? 'Or type' : 'Type'} an amount: +50 adds, −20 takes away</span></div></td>`;
-      qp.addEventListener('mousedown', e => e.preventDefault()); // tapping a pick keeps the cursor in the box, so the row stays put
-      tr.after(qp);
-    });
-    inp.addEventListener('blur', () => { const r = qp; setTimeout(() => { if (r && document.activeElement !== inp) r.remove(); }, 200); });
     inp.addEventListener('keydown', e => {
       if (e.key === 'Enter') { e.preventDefault(); if (inputs[i + 1]) inputs[i + 1].focus(); else inp.blur(); }
       else if (e.key === 'Escape') { inp.value = was; inp.blur(); }
@@ -5065,8 +5053,6 @@ function renderBudgets() {
   el.querySelector('table.plan').addEventListener('click', e => {
     if (e.target.closest('[data-hiddenlist]')) { openCats(); return; }
     if (e.target.closest('[data-empty]')) { showEmpty = !showEmpty; localStorage.setItem('budget-show-empty', showEmpty ? '1' : ''); renderBudgets(); return; }
-    const qs = e.target.closest('[data-qset]'); // a quick pick under an Assigned box
-    if (qs) { const c = qs.closest('tr.qprow').dataset.qcat, to = +qs.dataset.qset; setAssigned(m, c, to); renderBudgets(); toast(`${c}: Assigned now ${fmt2(to)}. Undo changes it back`, 3000); return; }
     const am = e.target.closest('[data-amtmenu]'); // a ▾ or a short badge: pick all / 75% / 50% / 25% of the suggested amount
     if (am) {
       const c = am.dataset.cat, kind = am.dataset.amtmenu;
@@ -5299,41 +5285,8 @@ function bindSummary(m, P) {
   bindSettings();
 }
 
-// Quick picks: one-tap suggestions for a category's Assigned this month (under its Assigned box, and in its side panel).
-// Each is {label, to, add, tip, over}: `to` is the new Assigned amount, `add` the change. Most useful first; any that change nothing,
-// go below $0 or land on the same amount as an earlier one are left out.
-function quickPicks(c, m, P, row, t, FP) {
-  const cur = round2(row.assigned[c] || 0), av = round2(row.available[c] || 0), rta = round2(row.rta), prevM = addMonths(m, -1);
-  const out = [], seen = new Set([cur]);
-  const put = (label, to, tip) => {
-    to = round2(to);
-    if (!(to >= 0) || seen.has(to)) return;
-    seen.add(to);
-    const add = round2(to - cur);
-    out.push({label, to, add, tip, over: add > 0.005 && add > Math.max(0, rta) + 0.005});
-  };
-  if (av < -0.005) put("Cover what's spent", cur - av, 'Assigns exactly what was overspent, so it comes back to $0');
-  if (FP === undefined) { try { FP = fundingPlan(m, P); } catch (e) { FP = null; } }
-  const fr = FP && FP.by && FP.by[c];
-  if (fr && fr.now > 0.005) put('Plan says', cur + fr.now, "What the plan says to put in now: bills first, in time for when they're due");
-  if (t && !t.outside && t.under > 0.005) put('Fund target', cur + t.under, `Tops it up to what its target asks for${t.label ? ` (${t.label})` : ''}`);
-  const last = round2((plan.assigned[prevM] || {})[c] || 0), spent = round2(Math.max(0, P.spent(prevM, c)));
-  const avg3 = Math.ceil([1, 2, 3].reduce((s, i) => s + Math.max(0, P.spent(addMonths(m, -i), c)), 0) / 3);
-  if (last > 0.005) put('Same as last month', last, `What you assigned in ${monthLabel(prevM)}`);
-  if (spent > 0.005) put('Spent last month', spent, `What you spent in ${monthLabel(prevM)}`);
-  if (avg3 > 0.005) put('Average spent', avg3, 'What you spent a month, on average, over the last 3 months');
-  if (rta > 0.005) put('All of Ready to Assign', cur + rta, 'Gives it everything that still needs a job');
-  if (cur > 0.005 && av > 0.005) put('Take back unspent', cur - Math.min(cur, av), 'Sends the money still in it back to Ready to Assign');
-  return out;
-}
-// One pick as a button: the change in big type (+$80), what it is underneath. `attr` says what a click does.
-function quickPickBtn(p, attr) {
-  const tip = `${p.tip}. Assigned becomes ${fmt2(p.to)}.${p.over ? ' That is more than Ready to Assign has.' : ''}`;
-  return `<button type="button" class="btn sm qp${p.over ? ' over' : ''}" ${attr} title="${esc(tip)}"><b>${p.add < 0 ? '−' + fmt2(-p.add) : '+' + fmt2(p.add)}</b><small>${esc(p.label)}</small></button>`;
-}
 function categoryHTML(c, m, P, row, t, FP) {
   const tg = plan.targets[c] || {};
-  const quick = quickPicks(c, m, P, row, t, FP);
   const canDelete = !KEEP.includes(c);
   const every = [[0, 'once'], [1, 'every month'], [3, 'every 3 months'], [6, 'every 6 months'], [12, 'every year']], sugg = suggestTarget(c, m, P);
   return `
@@ -5345,8 +5298,7 @@ function categoryHTML(c, m, P, row, t, FP) {
     ${kv('Available', fmt2(row.available[c]))}
     <div class="btnlist" style="margin-top:10px"><button class="btn sm" id="insMove">Move money</button><button class="btn sm" id="insTx">See ${monthLabel(m)} transactions</button><button class="btn sm" id="insAdd">Add a transaction</button></div>
   </div>
-  <div class="card"><h2>Set Assigned to…</h2>${quick.length ? `<p class="muted" style="margin-top:0">Tap one to set Assigned to that amount (it replaces what's there). You can also type in the Assigned box in the list. To add on top instead, click the row.</p>
-    <div class="qpicks">${quick.map(p => quickPickBtn(p, `data-set="${p.to}"`)).join('')}</div>` : '<p class="muted" style="margin-top:0">No suggestions yet. Type an amount in the Assigned box.</p>'}
+  <div class="card"><h2>Assigned</h2><p class="muted" style="margin-top:0">Type an amount in the Assigned box in the list: +50 adds, −20 takes away.</p>
     ${Math.abs(row.assigned[c] || 0) > 0.005 ? `<div class="btnlist" style="margin-top:8px"><button class="btn sm danger" data-set="0" title="Set Assigned to $0. The money goes back to Ready to Assign.">Unassign all (${fmt2(row.assigned[c])} back to Ready to Assign)</button></div>` : ''}</div>
   <div class="card"><h2>Target</h2>
     <select id="tgType" style="width:100%">
@@ -6179,7 +6131,9 @@ $('#catOvDlg').addEventListener('click', e => {
 function buildReviewIssues(m, P = computePlan(m), FP = fundingPlan(m, P)) {
   const row = P.by[m], cp = cardPot(row, m), rta = round2(cp ? row.rta + cp.back : row.rta), out = [];
   const asg = c => (plan.assigned[m] || {})[c] || 0;
-  const fromRta = (c, amt) => ({label: `Assign ${fmt2(amt)} from Ready to Assign`, run: () => { const g = rtaCap(m, amt); if (g) { setAssigned(m, c, round2(asg(c) + g)); toast(`Added ${fmt2(g)} to ${c}`); } }});
+  // Ready to Assign as shown on the page (card debt added back): rtaCap alone uses the raw figure, which can be $0 or less, so nothing was added
+  const shownRta = amt => { const r2 = computePlan(m).by[m], c2 = cardPot(r2, m), left = Math.max(0, round2(c2 ? r2.rta + c2.back : r2.rta)), g = round2(Math.min(amt, left)); if (g < 0.005) { toast('Ready to Assign is $0.00, so there is nothing to add. Use Take from another category.', 5000); return 0; } return g; };
+  const fromRta = (c, amt) => ({label: `Assign ${fmt2(amt)} from Ready to Assign`, run: () => { const g = shownRta(amt); if (g) { setAssigned(m, c, round2(asg(c) + g)); toast(`Added ${fmt2(g)} to ${c}`); } }});
   const takeAct = (from, to, amt) => ({label: `Take ${fmt2(amt)} from ${from}`, run: () => takeFrom(m, from, to, amt)});
   if (rta < -0.005) { // gave out more than there is: take it back from the categories with the most spare, nice-to-haves first
     const need = -rta, acts = P.budgetCats.filter(c => asg(c) > 0.005 && (row.available[c] || 0) > 0.005).sort((a, b) => priorityOf(b) - priorityOf(a) || row.available[b] - row.available[a]).slice(0, 3)
@@ -6219,7 +6173,7 @@ function buildReviewIssues(m, P = computePlan(m), FP = fundingPlan(m, P)) {
   }
   if (rta > 0.005) { // free money: the categories still short of their target
     const acts = P.budgetCats.map(c => ({c, under: (targetInfo(c, m, row) || {}).under || 0})).filter(x => x.under > 0.005).sort((a, b) => b.under - a.under).slice(0, 3)
-      .map(x => { const v = round2(Math.min(x.under, rta)); return {label: `Put ${fmt2(v)} in ${x.c}`, run: () => { const g = rtaCap(m, v); if (g) { setAssigned(m, x.c, round2(asg(x.c) + g)); toast(`Added ${fmt2(g)} to ${x.c}`); } }}; });
+      .map(x => { const v = round2(Math.min(x.under, rta)); return {label: `Put ${fmt2(v)} in ${x.c}`, run: () => { const g = shownRta(v); if (g) { setAssigned(m, x.c, round2(asg(x.c) + g)); toast(`Added ${fmt2(g)} to ${x.c}`); } }}; });
     out.push({key: 'rta-free', c: '', title: 'Unassigned money', text: `${fmt2(rta)} of Ready to Assign still needs a job.`, acts});
   }
   return out;
