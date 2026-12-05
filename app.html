@@ -6548,8 +6548,14 @@ function renderData() {
         : `<span style="color:var(--warn)">!</span> ${esc(a.name)}: your bank has <b>${fmt2(Math.abs(diff))} ${diff > 0 ? 'more' : 'less'}</b> than the app (${fmt2(app)}). Look in Transactions for a doubled or missing row, or a payment the bank hasn't put in the file yet. <button type="button" class="btn sm" data-go="reconcile">Reconcile</button>`);
     }
     if (!out.length) return;
-    savePlan(); const box = document.querySelector('#loadMsg [data-qcout]'); refresh();
-    const now = document.querySelector('#loadMsg [data-qcout]') || box; if (now) now.innerHTML = out.join('<br>');
+    savePlan();
+    // refresh() redraws this tab and empties the message, so keep it and put it back with the result filled in
+    const msg = document.querySelector('#loadMsg'), vals = [...msg.querySelectorAll('[data-qc]')].map(i => i.value);
+    const html = msg.innerHTML; refresh();
+    const m2 = document.querySelector('#loadMsg'); if (!m2) return;
+    if (!m2.querySelector('[data-qcout]')) { m2.innerHTML = html; m2.querySelectorAll('[data-qc]').forEach((i, k) => i.value = vals[k]); }
+    const o = m2.querySelector('[data-qcout]'); if (o) o.innerHTML = out.join('<br>');
+    toast(out.length === 1 ? out[0].replace(/<[^>]+>/g, '') : 'Bank check done');
   };
   $('#loadMsg').onclick = async e => {
     if (e.target.closest('[data-undoimport]')) return undoImport();
