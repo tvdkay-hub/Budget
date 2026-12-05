@@ -865,7 +865,7 @@ try { var d = document.documentElement, th = localStorage.getItem('budget-theme'
       <label>To <select id="mvTo" style="width:100%"></select></label>
     </div>
     <div class="row" style="justify-content:flex-end;margin-top:16px">
-      <button class="btn" value="cancel" formnovalidate>Cancel</button>
+      <button type="button" class="btn" onclick="this.closest('dialog').close('cancel')">Cancel</button><!-- not a submit button, so Enter means Move -->
       <button class="btn primary" value="ok" id="mvOk">Move</button>
     </div>
   </form>
@@ -1097,7 +1097,7 @@ try { var d = document.documentElement, th = localStorage.getItem('budget-theme'
 </dialog>
 <dialog id="addTxDlg">
   <form method="dialog">
-    <div class="dlghead"><button class="btn" value="cancel" formnovalidate>Cancel</button><h2>Add a transaction</h2><button class="btn primary" value="ok">Add</button></div>
+    <div class="dlghead"><button type="button" class="btn" onclick="this.closest('dialog').close('cancel')">Cancel</button><h2>Add a transaction</h2><button class="btn primary" value="ok">Add</button></div>
     <div style="display:grid;gap:10px">
       <label>Paste from your bank <textarea id="atPaste" rows="2" placeholder="Copy a pending payment's details from the bank app and paste here: it fills in the boxes below" style="width:100%;box-sizing:border-box"></textarea></label>
       <div class="row" style="gap:8px;align-items:flex-end">
@@ -1120,7 +1120,7 @@ try { var d = document.documentElement, th = localStorage.getItem('budget-theme'
 </dialog>
 <dialog id="shotDlg">
   <form method="dialog">
-    <div class="dlghead"><button class="btn" value="cancel" formnovalidate>Cancel</button><h2>From screenshots</h2><button class="btn primary" value="ok" id="shotAdd" disabled>Add</button></div>
+    <div class="dlghead"><button type="button" class="btn" onclick="this.closest('dialog').close('cancel')">Cancel</button><h2>From screenshots</h2><button class="btn primary" value="ok" id="shotAdd" disabled>Add</button></div>
     <p id="shotMsg" class="muted" style="margin:0 0 8px"></p>
     <label id="shotAcctWrap" hidden style="margin-bottom:8px">Account <select id="shotAcct" style="width:100%"></select></label>
     <div id="shotList"></div>
