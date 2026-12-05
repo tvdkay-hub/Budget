@@ -29,6 +29,9 @@ function allCats() {
     if (r) { out.push([r.name, r.kind || 'expense', r.group]); placed.add(r); }
   }
   for (const c of plan.custom) if (!placed.has(c)) out.push([c.name, c.kind || 'expense', c.group]);
+  // Your own order (the ▲▼ arrows on the Budget tab): listed ones in that order, any not listed yet (new ones) after them as before
+  const ord = plan.catOrder || [];
+  if (ord.length) { const pos = n => { const i = ord.indexOf(n); return i < 0 ? 1e6 : i; }; out.sort((a, b) => pos(a[0]) - pos(b[0])); }
   return out;
 }
 

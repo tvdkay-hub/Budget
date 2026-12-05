@@ -1942,6 +1942,7 @@ function renameCategory(old, name, group) {
     if (plan.fixed && plan.fixed[old]) { plan.fixed[name] = true; delete plan.fixed[old]; }
     if (plan.barView && plan.barView[old]) { plan.barView[name] = plan.barView[old]; delete plan.barView[old]; }
     plan.hidden = (plan.hidden || []).map(swap);
+    if (plan.catOrder) plan.catOrder = plan.catOrder.map(swap); // a renamed category keeps its place
     for (const k in (plan.acctCat || {})) plan.acctCat[k] = swap(plan.acctCat[k]); // Joint Savings and the like keep following their category
     privateRules = privateRules.map(r => ({...r, cat: swap(r.cat)})); store.set('privateRules', privateRules);
     if (plan.goals && old in plan.goals) { plan.goals[name] = plan.goals[old]; delete plan.goals[old]; }
@@ -4712,6 +4713,7 @@ function bankBalHTML() {
 
 let planSort = 0; // Budget tab: 0 = by group, 1 = Available biggest first, -1 = smallest first
 let budFilter = ''; // Budget tab chips: '' = all, 'over', 'need' or 'has'
+let catReorder = false; // Budget tab: showing the ▲▼ arrows that move categories up and down
 let budFold = null; // Budget tab: the groups folded away (this device)
 const foldSet = () => budFold || (budFold = new Set((() => { try { return JSON.parse(localStorage.getItem(PK + 'budgetFold') || '[]'); } catch { return []; } })()));
 function renderBudgets() {
@@ -4949,7 +4951,7 @@ function renderBudgets() {
     else if (av > 0.005) pill = 'has';
     const fl = flagOf(c);
     return `<tr class="cat${selCat === c ? ' sel' : ''}${fl ? ' flag-' + fl.cls : av < -0.005 ? ' flag-bad' : ''}" data-cat="${esc(c)}">
-      <td><div class="catcell"><div class="catl"><button type="button" class="catname" data-catpick="${esc(c)}" title="Open an overview of this category">${dotOf(c, t)}<span>${esc(c)}</span></button>${isHidden(c) ? ' <span class="tbadge" title="You hid this category, but something happened in it this month, so it\'s showing. It will hide itself again next month if nothing else happens.">hidden</span>' : ''}${FAMILY && t && t.outside ? `${ofInfo() ? ` <span class="muted offnow" title="What's left to draw in the offset today">Offset: <b>${fmt2(ofInfo().now)}</b> available</span>` : ''} <button type="button" class="btn sm" data-offavail title="Type what your bank says is available to draw in the offset now">Update offset</button>` : ''}${paceBadge(c)}${trackBadge(c)}${metaOf(c, t)}</div>${spendStripHTML(c, m)}</div></td>${colsOf(c, t)}
+      <td><div class="catcell"><div class="catl"><button type="button" class="catname" data-catpick="${esc(c)}" title="Open an overview of this category">${dotOf(c, t)}<span>${esc(c)}</span></button>${catReorder && !planSort && !budFilter ? `<span style="white-space:nowrap;margin-left:6px"><button type="button" class="btn sm" data-catmove="-1" title="Move up" aria-label="Move ${esc(c)} up" style="padding:0 6px">▲</button> <button type="button" class="btn sm" data-catmove="1" title="Move down" aria-label="Move ${esc(c)} down" style="padding:0 6px">▼</button></span>` : ''}${isHidden(c) ? ' <span class="tbadge" title="You hid this category, but something happened in it this month, so it\'s showing. It will hide itself again next month if nothing else happens.">hidden</span>' : ''}${FAMILY && t && t.outside ? `${ofInfo() ? ` <span class="muted offnow" title="What's left to draw in the offset today">Offset: <b>${fmt2(ofInfo().now)}</b> available</span>` : ''} <button type="button" class="btn sm" data-offavail title="Type what your bank says is available to draw in the offset now">Update offset</button>` : ''}${paceBadge(c)}${trackBadge(c)}${metaOf(c, t)}</div>${spendStripHTML(c, m)}</div></td>${colsOf(c, t)}
       <td class="num"><input type="text" inputmode="decimal" class="asg" data-asg="${esc(c)}" value="${row.assigned[c] ? row.assigned[c].toFixed(2) : ''}" placeholder="0.00" title="Type an amount. +50 adds, -20 takes away."></td>
       <td class="num">${fmt2(row.activity[c])}</td>
       <td class="num"><span class="pill ${pill}">${fmt2(av)}</span>${Math.abs(row.activity[c] || 0) >= 0.005 ? `<span class="mact">${row.activity[c] < 0 ? fmt2(-row.activity[c]) + ' spent' : fmt2(row.activity[c]) + ' in'}</span>` : ''}</td>
@@ -4968,7 +4970,8 @@ function renderBudgets() {
     : order.filter(g => groups[g].some(shown)).map(g => `<tr class="grp${folded(g) ? ' folded' : ''}" data-fold="${esc(g)}"><td><button type="button" class="grpfold" aria-expanded="${!folded(g)}" aria-label="${folded(g) ? 'Show' : 'Hide'} the ${esc(g)} categories">▾</button>${esc(g)}${folded(g) ? ` <span class="grpn">${groups[g].filter(shown).length}</span>` : ''}<button class="btn sm grpadd" data-addcat="${esc(g)}" title="Add a category to ${esc(g)}" aria-label="Add a category to ${esc(g)}">+</button></td><td class="wcol" colspan="4"></td><td class="num">${fmt2(total(groups[g], 'assigned'))}</td><td class="num">${fmt2(total(groups[g], 'activity'))}</td><td class="num">${fmt2(total(groups[g], 'available'))}</td><td></td></tr>` + (folded(g) ? '' : groups[g].filter(shown).map(catRow).join(''))).join('')
     + (budFilter && !P.budgetCats.some(shown) ? `<tr class="emptyrow"><td colspan="9">✓ No categories are in “${{over: 'Overspent', need: 'Needs money', has: 'Has money'}[budFilter]}” right now. <button type="button" class="linkbtn" data-bfilter="">Show all</button></td></tr>` : '')
     + (emptyCats.length && !budFilter ? `<tr class="emptyrow"><td colspan="9"><button type="button" class="linkbtn" data-empty title="Categories with nothing assigned, spent or available, and no target or bill">${showEmpty ? `Hide the ${emptyCats.length} empty categories` : `Show ${emptyCats.length} empty ${emptyCats.length === 1 ? 'category' : 'categories'}`}</button></td></tr>` : '')
-    + (P.hiddenCats.length && !budFilter ? `<tr class="emptyrow"><td colspan="9"><button type="button" class="linkbtn" data-hiddenlist title="Categories you've hidden. Open the list to show one again.">${P.hiddenCats.length} hidden ${P.hiddenCats.length === 1 ? 'category' : 'categories'}: manage</button></td></tr>` : '');
+    + (P.hiddenCats.length && !budFilter ? `<tr class="emptyrow"><td colspan="9"><button type="button" class="linkbtn" data-hiddenlist title="Categories you've hidden. Open the list to show one again.">${P.hiddenCats.length} hidden ${P.hiddenCats.length === 1 ? 'category' : 'categories'}: manage</button></td></tr>` : '')
+    + (!planSort && !budFilter ? `<tr class="emptyrow"><td colspan="9"><button type="button" class="linkbtn" data-reorder title="Show ▲▼ arrows to move categories up and down in their group">${catReorder ? 'Done reordering' : 'Reorder categories'}</button></td></tr>` : '');
 
   const cp = cardPot(row, m), rtaShow = rtaNow; // a card paid over time: its unfunded debt is shown beside, not as an error
   const st = rtaShow > 0.005 ? ['todo', '!', `${fmt2(rtaShow)} still needs a job. Assign it to categories below.`]
@@ -5097,6 +5100,18 @@ function renderBudgets() {
   el.querySelector('table.plan').addEventListener('click', e => {
     if (e.target.closest('[data-hiddenlist]')) { openCats(); return; }
     if (e.target.closest('[data-empty]')) { showEmpty = !showEmpty; localStorage.setItem('budget-show-empty', showEmpty ? '1' : ''); renderBudgets(); return; }
+    if (e.target.closest('[data-reorder]')) { catReorder = !catReorder; renderBudgets(); return; }
+    const mv = e.target.closest('[data-catmove]'); // ▲▼: swap with the category just above or below it in its group (among the rows you can see)
+    if (mv) {
+      const tr = mv.closest('tr.cat[data-cat]'), up = mv.dataset.catmove === '-1', step = r => up ? r.previousElementSibling : r.nextElementSibling;
+      let nb = step(tr);
+      while (nb && !nb.matches('tr.cat[data-cat], tr.grp')) nb = step(nb);
+      if (!nb || !nb.matches('tr.cat[data-cat]')) return; // already first (or last) in its group
+      const c = tr.dataset.cat, o = nb.dataset.cat, names = allCats().map(x => x[0]);
+      names.splice(names.indexOf(c), 1);
+      names.splice(names.indexOf(o) + (up ? 0 : 1), 0, c);
+      plan.catOrder = names; savePlan(); renderBudgets(); return;
+    }
     const am = e.target.closest('[data-amtmenu]'); // a ▾ or a short badge: pick all / 75% / 50% / 25% of the suggested amount
     if (am) {
       const c = am.dataset.cat, kind = am.dataset.amtmenu;
