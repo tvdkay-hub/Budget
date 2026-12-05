@@ -6152,6 +6152,7 @@ function buildReviewIssues(m, P = computePlan(m), FP = fundingPlan(m, P)) {
     const late = [], now = [];
     for (const c of P.budgetCats) {
       if ((row.available[c] || 0) < -0.005) continue;
+      if (isFixed(c)) continue; // a fixed cost comes out of your pay regardless: no "may not be covered in time" / "needs money now" nagging
       const r = FP.by[c]; if (!r) continue;
       const ls = r.late.filter(l => l.x.tier <= 2), lsum = round2(ls.reduce((s, l) => s + l.amount, 0));
       const acts = [];
