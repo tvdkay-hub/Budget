@@ -186,6 +186,8 @@ button.rowflag:hover { filter: brightness(1.15); }
 .co-lines li.bad { border-left-color: var(--bad); }
 .co-lines li.warn { border-left-color: #d9a441; }
 .co-lines li.good { border-left-color: var(--good); }
+.rv-cat { font-size: 20px; font-weight: 600; margin: 0 0 4px; }
+.rv-why { margin: 8px 0 0; font-size: 12px; opacity: .75; }
 .co-sec { margin: 12px 0 6px; font-size: 12px; text-transform: uppercase; letter-spacing: .05em; opacity: .7; }
 .amenu { position: fixed; z-index: 1000; display: flex; flex-direction: column; min-width: 130px; padding: 4px; background: var(--surface, #1b2220); border: 1px solid var(--border); border-radius: 8px; box-shadow: 0 6px 20px rgba(0,0,0,.35); }
 .amenu button { display: flex; justify-content: space-between; gap: 16px; padding: 6px 10px; border: 0; border-radius: 6px; background: none; color: inherit; font: inherit; font-size: 13px; cursor: pointer; text-align: left; }
@@ -1051,6 +1053,11 @@ try { var d = document.documentElement, th = localStorage.getItem('budget-theme'
 <dialog id="catOvDlg" style="width:min(520px,94vw)">
   <div class="row" style="justify-content:space-between;margin-bottom:6px"><h2 style="margin:0;font-size:18px" id="coTitle"></h2><button type="button" class="btn sm" data-coclose>✕ Close</button></div>
   <div id="coBody"></div>
+</dialog>
+<dialog id="revDlg" style="width:min(540px,94vw)">
+  <div class="row" style="justify-content:space-between;margin-bottom:6px"><h2 style="margin:0;font-size:18px">Budget review <span class="muted" id="rvCount" style="font-size:13px;font-weight:400"></span></h2><button type="button" class="btn sm" data-rvclose>✕ Close</button></div>
+  <div id="rvBody"></div>
+  <div class="row" style="justify-content:space-between;margin-top:14px" id="rvNav"><button type="button" class="btn sm" data-rvnav="prev">‹ Previous</button><span class="row"><button type="button" class="btn sm" data-rvnav="skip" title="Leave this one out for the rest of this review">Skip</button><button type="button" class="btn sm primary" data-rvnav="next">Next ›</button></span></div>
 </dialog>
 <dialog id="billDlg">
   <form method="dialog">
@@ -4948,7 +4955,7 @@ function renderBudgets() {
   // The month, with arrows either side (they work the month picker at the top)
   const mList = (() => { try { return [...$('#monthSel').options].map(o => o.value); } catch { return []; } })(), mPrev = addMonths(m, -1), mNext = addMonths(m, 1);
   const mHas = x => !mList.length || mList.includes(x), mLong = new Date(m + '-01T00:00:00').toLocaleDateString('en-NZ', {month: 'long', year: 'numeric'});
-  const monthBar = `<div class="bud-month"><button type="button" class="btn mstep" data-mstep="${mPrev}" aria-label="Previous month (${monthLabel(mPrev)})"${mHas(mPrev) ? '' : ' disabled'}>‹</button><h2>${mLong}</h2><button type="button" class="btn mstep" data-mstep="${mNext}" aria-label="Next month (${monthLabel(mNext)})"${mHas(mNext) ? '' : ' disabled'}>›</button>${m !== thisMonth() && mHas(thisMonth()) ? `<button type="button" class="btn sm" data-mstep="${thisMonth()}">Back to this month</button>` : ''}</div>`;
+  const monthBar = `<div class="bud-month"><button type="button" class="btn mstep" data-mstep="${mPrev}" aria-label="Previous month (${monthLabel(mPrev)})"${mHas(mPrev) ? '' : ' disabled'}>‹</button><h2>${mLong}</h2><button type="button" class="btn mstep" data-mstep="${mNext}" aria-label="Next month (${monthLabel(mNext)})"${mHas(mNext) ? '' : ' disabled'}>›</button>${now ? `<button type="button" class="btn sm primary" id="revOpen" title="Goes through each budget problem one at a time, with a suggested fix">Review budget (${buildReviewIssues(m, P, FP).length})</button>` : ''}${m !== thisMonth() && mHas(thisMonth()) ? `<button type="button" class="btn sm" data-mstep="${thisMonth()}">Back to this month</button>` : ''}</div>`;
   const FCH = [['over', 'Overspent', 'bad', 'Spent more than they had'], ['need', 'Needs money', 'warn', 'A target or bill still needs money, or a bill will be short or late'], ['has', 'Has money', 'good', 'Money available and nothing still needed']];
   const chips = `<div class="fchips" role="group" aria-label="Show these categories">${[['', 'All', '', '']].concat(FCH).filter(([k]) => !k || fcount[k] || budFilter === k).map(([k, l, t, tip]) => `<button type="button" class="fchip${t ? ' ' + t : ''}${budFilter === k ? ' on' : ''}" data-bfilter="${k}" aria-pressed="${budFilter === k}"${tip ? ` title="${tip}"` : ''}>${l}${k ? ` <b>${fcount[k]}</b>` : ''}</button>`).join('')}</div>`;
   const tone = {todo: 'warn', over: 'bad'}[st[0]] || 'good';
@@ -5026,6 +5033,7 @@ function renderBudgets() {
   });
   // every Auto-assign button (top card, including "Cover what's been spent"); works whether or not a category's panel is open
   el.querySelectorAll('[data-auto]').forEach(b => b.onclick = () => { autoAssign(b.dataset.auto, m, P); renderBudgets(); });
+  const rv = el.querySelector('#revOpen'); if (rv) rv.onclick = () => openReview(m);
   const rc = el.querySelector('#rmCopies'); if (rc) rc.onclick = () => removeCopies(copies);
   const ag = el.querySelector('#attnGo'); if (ag) ag.onclick = () => txJump({show: 'attn'}, '*'); // the transactions that need a look, every month
   const jn = el.querySelector('[data-jumpneed]'); // the "needs money" line: click to jump, button to assign all
@@ -6118,7 +6126,11 @@ function drawCatOverview() {
   if (r) {
     if (r.now > 0.005) lines.push(['warn', `Needs ${fmt2(r.now)} now`]);
     for (const l of late) lines.push(['bad', `${planWhat(l.x)}: ${fmt2(l.amount)} ${l.date ? `is due, but there's no money for it until your pay on ${dayLabel(l.date)}` : "is due, and there's no money for it this month"}`]);
-    for (const l of r.later) lines.push(['good', `${fmt2(l.amount)} will be added from your pay on ${dayLabel(l.date)}`]);
+    for (const l of r.later) { // what each pay is for (the bills in red above are counted in here too)
+      const parts = [];
+      for (const x of FP.chunks) if (x.c === c) for (const g of x.got) if (!g.src.now && g.src.date === l.date) parts.push(`${x.kind === 'over' ? "what's already spent" : x.kind === 'save' ? "the rest of the month's target" : esc(x.what)} ${fmt2(g.amount)}`);
+      lines.push(['good', `${fmt2(l.amount)} will be added from your pay on ${dayLabel(l.date)}${parts.length ? ': ' + parts.join(', ') : ''}`]);
+    }
     for (const l of r.late.filter(l => l.x.tier > 2)) lines.push(['warn', `${fmt2(l.amount)} for ${planWhat(l.x)} won't fit after bills and essentials`]);
   }
   if (!lines.length) lines.push(['good', '✓ Nothing needed right now']);
@@ -6128,7 +6140,7 @@ function drawCatOverview() {
   const amts = need > 0.005 && rta > 0.005 ? [['All', 1], ['75%', .75], ['50%', .5], ['25%', .25]].map(([l, p]) => [l, round2(Math.min(need * p, rta))]).filter(a => a[1] > 0.005).filter((a, i, arr) => arr.findIndex(b => b[1] === a[1]) === i) : [];
   const noRta = need > 0.005 && rta <= 0.005;
   $('#coTitle').textContent = c;
-  $('#coBody').innerHTML = `<div class="co-av"><b>${fmt2(av)}</b><span class="muted">available · ${fmt2(row.assigned[c] || 0)} assigned · ${fmt2(spent)} spent in ${monthLabel(m)}</span></div>
+  $('#coBody').innerHTML = `<div class="co-av"><b>${fmt2(av)}</b><span class="muted">available · ${fmt2(row.assigned[c] || 0)} assigned${Math.abs(row.carry[c] || 0) > 0.005 ? ` · ${fmt2(row.carry[c])} left over from last month` : ''} · ${fmt2(spent)} spent in ${monthLabel(m)}</span></div>
     <ul class="co-lines">${lines.map(([k, t]) => `<li class="${k}">${t}</li>`).join('')}</ul>
     ${noRta && !(r && r.moves.length) ? `<p class="muted" style="font-size:12px;margin:10px 0 0">You have no unassigned money left (Ready to Assign is $0.00). To fix this now, use <b>Move money</b> to borrow from another category.</p>` : ''}
     ${amts.length || (r && r.moves.length) ? `<div class="co-sec">Add to Assigned</div><div class="btnlist">${amts.map(([l, a]) => `<button type="button" class="btn sm" data-coamt="${a}">${l} ${fmt2(a)}</button>`).join('')}${r.moves.map(mv => `<button type="button" class="btn sm take" data-cotake="${esc(mv.from)}" data-amt="${mv.amount}">Take ${fmt2(mv.amount)} from ${esc(mv.from)}</button>`).join('')}</div>${amts.length ? `<p class="muted" style="font-size:12px;margin:6px 0 0">From Ready to Assign (${fmt2(Math.max(0, row.rta))} available).</p>` : ''}` : ''}
@@ -6154,6 +6166,86 @@ $('#catOvDlg').addEventListener('click', e => {
   else if (a === 'add') { openAddTx(); $('#atCat').value = resolveCat(c); atCatPicked = true; }
   else if (a === 'move') openMove(m, computePlan(m), {from: '__RTA', to: c});
   else if (a === 'settings') { selCat = c; renderBudgets(); showCatPanel(c); }
+});
+// Budget review: every budget problem in one list, most urgent first, each with suggested fixes (an action is {label, run})
+function buildReviewIssues(m, P = computePlan(m), FP = fundingPlan(m, P)) {
+  const row = P.by[m], cp = cardPot(row, m), rta = round2(cp ? row.rta + cp.back : row.rta), out = [];
+  const asg = c => (plan.assigned[m] || {})[c] || 0;
+  const fromRta = (c, amt) => ({label: `Assign ${fmt2(amt)} from Ready to Assign`, run: () => { const g = rtaCap(m, amt); if (g) { setAssigned(m, c, round2(asg(c) + g)); toast(`Added ${fmt2(g)} to ${c}`); } }});
+  const takeAct = (from, to, amt) => ({label: `Take ${fmt2(amt)} from ${from}`, run: () => takeFrom(m, from, to, amt)});
+  if (rta < -0.005) { // gave out more than there is: take it back from the categories with the most spare, nice-to-haves first
+    const need = -rta, acts = P.budgetCats.filter(c => asg(c) > 0.005 && (row.available[c] || 0) > 0.005).sort((a, b) => priorityOf(b) - priorityOf(a) || row.available[b] - row.available[a]).slice(0, 3)
+      .map(c => { const v = round2(Math.min(need, asg(c), row.available[c])); return {label: `Take back ${fmt2(v)} from ${c}`, run: () => { setAssigned(m, c, round2(asg(c) - v)); toast(`Took ${fmt2(v)} back from ${c}`); }}; });
+    out.push({key: 'rta-over', c: '', title: 'Ready to Assign is below $0', text: `You've given out ${fmt2(need)} more than you have. Take some back, or it comes out of your next pay.`, acts});
+  }
+  for (const c of P.budgetCats) if ((row.available[c] || 0) < -0.005) { // overspent
+    const need = round2(-row.available[c]), src = bestSource(P, row, need, c), acts = [];
+    if (rta > 0.005) acts.push(fromRta(c, Math.min(need, rta)));
+    if (src !== '__RTA' && asg(src) > 0.005) acts.push(takeAct(src, c, round2(Math.min(need, asg(src), row.available[src]))));
+    out.push({key: 'over:' + c, c, title: 'Overspent', text: `${esc(c)} is ${fmt2(need)} over. Anything not covered by the end of the month comes off next month's money.`, acts});
+  }
+  if (FP) {
+    const late = [], now = [];
+    for (const c of P.budgetCats) {
+      if ((row.available[c] || 0) < -0.005) continue;
+      const r = FP.by[c]; if (!r) continue;
+      const ls = r.late.filter(l => l.x.tier <= 2), lsum = round2(ls.reduce((s, l) => s + l.amount, 0));
+      const acts = [];
+      if (r.now > 0.005 && rta > 0.005) acts.push(fromRta(c, Math.min(r.now, rta)));
+      for (const mv of r.moves) if (asg(mv.from) > 0.005) acts.push(takeAct(mv.from, c, round2(Math.min(mv.amount, asg(mv.from)))));
+      if (lsum > 0.005) { // due before the money arrives: it has to be dealt with, so offer every way: other categories' money, then the Move money box
+        const have = new Set(acts.map(a => a.label)), seen = new Set(r.moves.map(mv => mv.from));
+        for (const d of P.budgetCats.filter(x => x !== c && !seen.has(x) && asg(x) > 0.005 && (row.available[x] || 0) > 0.005).sort((a, b) => priorityOf(b) - priorityOf(a) || row.available[b] - row.available[a]).slice(0, 4)) {
+          const v = round2(Math.min(lsum, asg(d), row.available[d])), a = takeAct(d, c, v); if (!have.has(a.label)) acts.push(a);
+        }
+        acts.push({label: 'Move money from somewhere else…', open: () => { const P2 = computePlan(m); openMove(m, P2, {from: bestSource(P2, P2.by[m], lsum, c), to: c, amt: lsum}); }});
+      }
+      if (lsum > 0.005) late.push({key: 'late:' + c, c, title: 'A bill or essential may not be covered in time', text: ls.map(l => planLate(l) + '.').join('<br>'), acts});
+      else if (r.now > 0.005 && !paidByPay(FP, c)) now.push({key: 'now:' + c, c, title: 'Needs money now', text: `The plan puts ${fmt2(r.now)} into ${esc(c)} now.`, acts});
+    }
+    out.push(...late, ...now);
+  }
+  for (const c of P.budgetCats) if (!plan.targets[c]) { // no target yet, but there's enough history (or bills) to suggest one
+    const s = suggestTarget(c, m, P); if (!s) continue;
+    out.push({key: 'tgt:' + c, c, title: 'No target set', text: `Suggested target: <b>${esc(targetText(s.t, m))}</b>`, why: s.why, acts: [{label: 'Use this target', run: () => { plan.targets[c] = s.t; savePlan(); toast(`Target set for ${c}`); }}]});
+  }
+  if (rta > 0.005) { // free money: the categories still short of their target
+    const acts = P.budgetCats.map(c => ({c, under: (targetInfo(c, m, row) || {}).under || 0})).filter(x => x.under > 0.005).sort((a, b) => b.under - a.under).slice(0, 3)
+      .map(x => { const v = round2(Math.min(x.under, rta)); return {label: `Put ${fmt2(v)} in ${x.c}`, run: () => { const g = rtaCap(m, v); if (g) { setAssigned(m, x.c, round2(asg(x.c) + g)); toast(`Added ${fmt2(g)} to ${x.c}`); } }}; });
+    out.push({key: 'rta-free', c: '', title: 'Unassigned money', text: `${fmt2(rta)} of Ready to Assign still needs a job.`, acts});
+  }
+  return out;
+}
+let rvM = null, rvIdx = 0, rvKey = null, rvSkip = new Set(), rvActs = [], rvDone = 0;
+function drawReview() {
+  const m = rvM, list = buildReviewIssues(m).filter(x => !rvSkip.has(x.key));
+  const kept = rvKey ? list.findIndex(x => x.key === rvKey) : -1; // stay on the same issue if it's still there, otherwise the next one takes its place
+  rvIdx = list.length ? Math.max(0, Math.min(kept >= 0 ? kept : rvIdx, list.length - 1)) : 0;
+  const it = list[rvIdx]; rvKey = it ? it.key : null; rvActs = it ? it.acts : [];
+  $('#rvCount').textContent = list.length ? `· ${Math.min(rvIdx + 1, list.length)} of ${list.length}` : '';
+  $('#rvNav').hidden = !it;
+  $('#rvNav').querySelector('[data-rvnav="prev"]').disabled = rvIdx === 0;
+  $('#rvBody').innerHTML = !it ? `<p style="font-size:16px;margin:10px 0">✓ ${rvDone ? `All done. You made ${rvDone} ${rvDone === 1 ? 'change' : 'changes'}.` : 'Nothing to fix right now.'}</p>${rvSkip.size ? `<p class="muted" style="font-size:13px">${rvSkip.size} skipped. Close and press Review budget again to see them.</p>` : ''}<div class="btnlist"><button type="button" class="btn sm primary" data-rvclose>Close</button></div>`
+    : `<div class="co-sec" style="margin-top:4px">${it.title}</div>${it.c ? `<p class="rv-cat">${esc(it.c)}</p>` : ''}<ul class="co-lines"><li class="${it.key.startsWith('tgt') || it.key === 'rta-free' ? 'warn' : 'bad'}">${it.text}</li></ul>
+      ${it.acts.length ? `<div class="btnlist">${it.acts.map((a, i) => `<button type="button" class="btn sm" data-rvact="${i}">${esc(a.label)}</button>`).join('')}</div>` : '<p class="muted" style="font-size:13px;margin:0">No quick fix for this one. Open it to fix it yourself.</p>'}
+      ${it.c ? `<div class="btnlist" style="margin-top:8px"><button type="button" class="btn sm" data-rvopen="${esc(it.c)}">Open ${esc(it.c)}</button></div>` : ''}${it.why ? `<p class="rv-why">${esc(it.why)}</p>` : ''}`;
+}
+function openReview(m) {
+  rvM = m; rvIdx = 0; rvKey = null; rvSkip = new Set(); rvDone = 0; drawReview();
+  const d = $('#revDlg'); if (!d.open) d.showModal();
+}
+$('#revDlg').addEventListener('click', e => {
+  const d = e.currentTarget, rc = d.getBoundingClientRect();
+  if (e.target === d && (e.clientX < rc.left || e.clientX > rc.right || e.clientY < rc.top || e.clientY > rc.bottom)) { d.close(); return; }
+  const b = e.target.closest('button'); if (!b) return;
+  if ('rvclose' in b.dataset) { d.close(); return; }
+  if (b.dataset.rvact !== undefined) { const a = rvActs[+b.dataset.rvact]; if (a && a.open) { d.close(); a.open(); } else if (a) { a.run(); rvDone++; renderBudgets(); drawReview(); } return; }
+  if (b.dataset.rvopen) { const c = b.dataset.rvopen; d.close(); selCat = c; renderBudgets(); showCatPanel(c); return; }
+  const n = b.dataset.rvnav; if (!n) return;
+  if (n === 'prev') rvIdx = Math.max(0, rvIdx - 1);
+  else if (n === 'next') rvIdx++;
+  else if (n === 'skip') rvSkip.add(rvKey);
+  rvKey = null; drawReview();
 });
 function openMonthTx(c, m) {
   mtCat = c; mtMonth = m; mtSort = {key: 'date', dir: -1}; mtNote = '';
