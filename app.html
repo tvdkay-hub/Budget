@@ -3822,13 +3822,15 @@ function ageOfMoney(until) {
 
 // Where to take money from when covering an overspent category
 function bestSource(P, row, need, exclude) {
-  // Everyday categories first (largest balance), then Ready to Assign, then other groups; never savings
+  // Ready to Assign first (if it covers the need), then everyday/non-bill categories (largest balance), then bill categories, then the credit card; never savings
   const grp = Object.fromEntries(allCats().map(([n, , g]) => [n, g]));
-  const best = ok => P.budgetCats.filter(x => x !== exclude && ok(grp[x]) && row.available[x] > 0).sort((a, b) => row.available[b] - row.available[a])[0];
-  const e = best(g => g === 'Everyday');
-  if (e) return e;
-  if (row.rta > 0) return '__RTA';
-  return best(g => g !== 'Savings goals' && g !== 'Transfers & savings') || '__RTA';
+  const best = ok => P.budgetCats.filter(x => x !== exclude && ok(x, grp[x]) && row.available[x] > 0).sort((a, b) => row.available[b] - row.available[a])[0];
+  const saving = g => g === 'Savings goals' || g === 'Transfers & savings';
+  if (row.rta >= need - 0.005 && row.rta > 0) return '__RTA';
+  return best((x, g) => !saving(g) && g !== 'Bills & commitments')
+    || best((x, g) => g === 'Bills & commitments' && x !== 'Credit Card')
+    || best(x => x === 'Credit Card')
+    || '__RTA';
 }
 
 function openMove(m, P, {from = '__RTA', to = '', amt = ''} = {}) {
