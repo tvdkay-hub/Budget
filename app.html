@@ -5327,9 +5327,9 @@ function categoryHTML(c, m, P, row, t, FP) {
     ${kv('Assigned this month', fmt2(row.assigned[c]))}
     ${kv('Activity', fmt2(row.activity[c]))}
     ${kv('Available', fmt2(row.available[c]))}
-    <div class="btnlist" style="margin-top:10px"><button class="btn sm" id="insMove">Move money</button><button class="btn sm" id="insTx">See ${monthLabel(m)} transactions</button></div>
+    <div class="btnlist" style="margin-top:10px"><button class="btn sm" id="insMove">Move money</button><button class="btn sm" id="insTx">See ${monthLabel(m)} transactions</button><button class="btn sm" id="insAdd">Add a transaction</button></div>
   </div>
-  <div class="card"><h2>Quick assign</h2>${quick.length ? `<p class="muted" style="margin-top:0">Tap one to assign it. You can also tap the Assigned box in the list.</p>
+  <div class="card"><h2>Set Assigned to…</h2>${quick.length ? `<p class="muted" style="margin-top:0">Tap one to set Assigned to that amount (it replaces what's there). You can also type in the Assigned box in the list. To add on top instead, click the row.</p>
     <div class="qpicks">${quick.map(p => quickPickBtn(p, `data-set="${p.to}"`)).join('')}</div>` : '<p class="muted" style="margin-top:0">No suggestions yet. Type an amount in the Assigned box.</p>'}
     ${Math.abs(row.assigned[c] || 0) > 0.005 ? `<div class="btnlist" style="margin-top:8px"><button class="btn sm danger" data-set="0" title="Set Assigned to $0. The money goes back to Ready to Assign.">Unassign all (${fmt2(row.assigned[c])} back to Ready to Assign)</button></div>` : ''}</div>
   <div class="card"><h2>Target</h2>
@@ -5388,6 +5388,7 @@ function bindCategory(c, m, P, row) {
     if (b && e.detail === 0) b.focus(); // from the keyboard: back to the category you were on
   };
   $('#insMove').onclick = () => openMove(m, P, {from: '__RTA', to: c});
+  $('#insAdd').onclick = () => { openAddTx(); $('#atCat').value = resolveCat(c); atCatPicked = true; };
   $('#insTx').onclick = () => openMonthTx(c, m); // the month's list; it has "Show on Transactions tab" for the full tools
   document.querySelectorAll('[data-set]').forEach(b => b.onclick = () => { setAssigned(m, c, +b.dataset.set); renderBudgets(); });
   const help = {'': '', monthly: 'Asks for the same amount every month, on top of whatever carried over. Unspent money builds up. If you want it to stop at a ceiling, use "Top up" instead.',
@@ -6130,9 +6131,9 @@ function drawCatOverview() {
   $('#coBody').innerHTML = `<div class="co-av"><b>${fmt2(av)}</b><span class="muted">available · ${fmt2(row.assigned[c] || 0)} assigned · ${fmt2(spent)} spent in ${monthLabel(m)}</span></div>
     <ul class="co-lines">${lines.map(([k, t]) => `<li class="${k}">${t}</li>`).join('')}</ul>
     ${noRta && !(r && r.moves.length) ? `<p class="muted" style="font-size:12px;margin:10px 0 0">You have no unassigned money left (Ready to Assign is $0.00). To fix this now, use <b>Move money</b> to borrow from another category.</p>` : ''}
-    ${amts.length || (r && r.moves.length) ? `<div class="co-sec">Add money</div><div class="btnlist">${amts.map(([l, a]) => `<button type="button" class="btn sm" data-coamt="${a}">${l} ${fmt2(a)}</button>`).join('')}${r.moves.map(mv => `<button type="button" class="btn sm take" data-cotake="${esc(mv.from)}" data-amt="${mv.amount}">Take ${fmt2(mv.amount)} from ${esc(mv.from)}</button>`).join('')}</div>${amts.length ? `<p class="muted" style="font-size:12px;margin:6px 0 0">From Ready to Assign (${fmt2(Math.max(0, row.rta))} available).</p>` : ''}` : ''}
+    ${amts.length || (r && r.moves.length) ? `<div class="co-sec">Add to Assigned</div><div class="btnlist">${amts.map(([l, a]) => `<button type="button" class="btn sm" data-coamt="${a}">${l} ${fmt2(a)}</button>`).join('')}${r.moves.map(mv => `<button type="button" class="btn sm take" data-cotake="${esc(mv.from)}" data-amt="${mv.amount}">Take ${fmt2(mv.amount)} from ${esc(mv.from)}</button>`).join('')}</div>${amts.length ? `<p class="muted" style="font-size:12px;margin:6px 0 0">From Ready to Assign (${fmt2(Math.max(0, row.rta))} available).</p>` : ''}` : ''}
     <div class="co-sec">More</div>
-    <div class="btnlist"><button type="button" class="btn sm" data-coact="tx">Transactions</button><button type="button" class="btn sm" data-coact="add">Add a transaction</button><button type="button" class="btn sm" data-coact="move">Move money</button><button type="button" class="btn sm" data-coact="settings">Settings</button></div>`;
+    <div class="btnlist"><button type="button" class="btn sm" data-coact="tx">Transactions</button><button type="button" class="btn sm" data-coact="add">Add a transaction</button><button type="button" class="btn sm" data-coact="move">Move money</button>${Math.abs(row.assigned[c] || 0) > 0.005 ? `<button type="button" class="btn sm danger" data-counassign="1" title="Set Assigned to $0. The money goes back to Ready to Assign.">Unassign all (${fmt2(row.assigned[c])})</button>` : ''}<button type="button" class="btn sm" data-coact="settings">Settings</button></div>`;
 }
 function openCatOverview(c, m) {
   coCat = c; coMonth = m; drawCatOverview();
@@ -6146,6 +6147,7 @@ $('#catOvDlg').addEventListener('click', e => {
   if ('coclose' in b.dataset) { d.close(); return; }
   if (b.dataset.coamt) { const amt = +b.dataset.coamt; setAssigned(m, c, round2(((plan.assigned[m] || {})[c] || 0) + amt)); toast(`Added ${fmt2(amt)} to ${c}`); renderBudgets(); drawCatOverview(); return; }
   if (b.dataset.cotake) { takeFrom(m, b.dataset.cotake, c, +b.dataset.amt); renderBudgets(); drawCatOverview(); return; }
+  if (b.dataset.counassign) { setAssigned(m, c, 0); toast(`${c}: Assigned set to $0.00`); renderBudgets(); drawCatOverview(); return; }
   const a = b.dataset.coact; if (!a) return;
   d.close();
   if (a === 'tx') openMonthTx(c, m);
