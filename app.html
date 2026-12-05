@@ -6568,8 +6568,8 @@ function renderData() {
   drop.ondragover = e => { e.preventDefault(); drop.classList.add('over'); };
   drop.ondragleave = () => drop.classList.remove('over');
   drop.ondrop = e => { e.preventDefault(); drop.classList.remove('over'); load(e.dataTransfer.files); };
-  $('#exp').onclick = () => {
-    const blob = new Blob([JSON.stringify(dataSnapshot())], {type: 'application/json'});
+  $('#exp').onclick = async () => {
+    const blob = new Blob([JSON.stringify(await fullBackup())], {type: 'application/json'});
     const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `budget-backup-${todayStr()}.json`; a.click();
   };
   $('#copiesBtn').onclick = showCopies;
@@ -6579,6 +6579,15 @@ function renderData() {
     if (!f) return;
     let d = null;
     try { d = JSON.parse(await f.text()); } catch {}
+    if (isFullBackup(d)) { // one file with both budgets
+      const mine = d.budgets[PROFILE.id], other = Object.keys(PROFILES).filter(id => id !== PROFILE.id && d.budgets[id]);
+      const n = Object.values(d.budgets).reduce((s, b) => s + b.txns.length, 0);
+      if (!await ask(`Restore ${f.name}?\n\nIt has ${nameList(Object.keys(d.budgets).map(id => PROFILES[id].name))} (${n.toLocaleString()} transactions in all). Those budgets in this browser will be replaced. A copy of what's here now is kept under "Get back an older version".`)) return;
+      if (txns.length) await keepCopy('before restoring ' + f.name);
+      for (const id of other) await writeBudget(id, d.budgets[id]);
+      if (mine) { applyData(mine); localStorage.setItem(PK + 'changedAt', String(Date.now())); } else refresh(true);
+      return toast('Backup restored');
+    }
     if (!isBudgetData(d)) return await tell(`${f.name} isn't a budget backup (or it's damaged), so nothing was changed.`);
     if (otherBudget(d) && !await ask(`${f.name} is a backup of your ${otherBudget(d)}. Restore it into your ${PROFILE.name} anyway?`)) return;
     const saved = d.changedAt ? `, saved ${new Date(d.changedAt).toLocaleString('en-NZ', {dateStyle: 'medium', timeStyle: 'short'})}` : '';
@@ -8122,6 +8131,39 @@ function dataSnapshot() {
 // Is this a backup or save file from this app? (a list of transactions, each with a date and an amount)
 const isBudgetData = d => !!d && typeof d === 'object' && (!d.app || d.app === 'family-budget') && Array.isArray(d.txns)
   && d.txns.every(t => t && /^\d{4}-\d{2}-\d{2}$/.test(t.date) && typeof t.amount === 'number' && isFinite(t.amount));
+// A backup of BOTH budgets in one file: {app, all: true, budgets: {family: <save file>, personal: <save file>}}
+const isFullBackup = d => !!d && typeof d === 'object' && d.all === true && !!d.budgets && typeof d.budgets === 'object'
+  && Object.keys(d.budgets).length > 0 && Object.entries(d.budgets).every(([id, b]) => PROFILES[id] && isBudgetData(b));
+const STORED = ['payeeRules', 'overrides', 'keywordRules', 'privateRules', 'flags', 'notes', 'splits', 'unchecked', 'payeeNames', 'budgets', 'bills', 'okUnusual', 'tags', 'tagColors', 'worth', 'accounts', 'deletedTx', 'plan']; // saved under each budget's own prefix
+// The other budget's data, read straight from this browser's storage (this page only has one budget open at a time)
+async function readBudget(id) {
+  const p = PROFILES[id], get = (k, d) => { try { const v = localStorage.getItem(p.key + k); return v ? JSON.parse(v) : d; } catch { return d; } };
+  let list = null;
+  try { const j = window.indexedDB && await idbGet(id === 'family' ? 'txns' : 'txns:' + id); if (j) list = JSON.parse(j); } catch {}
+  const at = +localStorage.getItem(p.key + 'changedAt') || Date.now();
+  return {...get('extras', {}), app: 'family-budget', schema: SCHEMA, profile: id, changedAt: at, txns: (list || get('txns', [])).map(({cat, split, ...t}) => t),
+    ...Object.fromEntries(STORED.map(k => [k, get(k, null)]).filter(([, v]) => v !== null)), ...(id === 'family' ? {share: get('share', null)} : {})};
+}
+async function fullBackup() {
+  const budgets = {};
+  for (const id of Object.keys(PROFILES)) {
+    if (id === PROFILE.id) budgets[id] = dataSnapshot();
+    else { const b = await readBudget(id); if (b.txns.length) budgets[id] = b; } // skip a budget with nothing in it
+  }
+  return {app: 'family-budget', all: true, schema: SCHEMA, savedAt: Date.now(), budgets};
+}
+// Put a backup's copy of the OTHER budget into this browser's storage (it shows up next time you switch to it)
+async function writeBudget(id, d) {
+  const p = PROFILES[id];
+  const put = (k, v) => { try { if (v == null) localStorage.removeItem(p.key + k); else localStorage.setItem(p.key + k, JSON.stringify(v)); } catch (e) { storageFull(e); } }; // nothing to keep: remove it, so the app uses its defaults
+  put('extras', Object.fromEntries(Object.entries(d).filter(([k]) => !KNOWN_FIELDS.has(k))));
+  for (const k of STORED) put(k, d[k]);
+  if (id === 'family') put('share', d.share && d.share.file && d.share.key ? d.share : null);
+  const json = JSON.stringify(d.txns);
+  try { if (!window.indexedDB) throw 0; await idbSet(id === 'family' ? 'txns' : 'txns:' + id, json); localStorage.removeItem(p.key + 'txns'); localStorage.setItem(p.key + 'txnsAt', String(Date.now())); }
+  catch { put('txns', d.txns); }
+  localStorage.setItem(p.key + 'changedAt', String(Date.now()));
+}
 // Replace everything in this browser with a backup or save file
 function applyData(d) {
   fileExtras = Object.fromEntries(Object.entries(d).filter(([k]) => !KNOWN_FIELDS.has(k)));
