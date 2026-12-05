@@ -108,7 +108,7 @@ input.asg { width: 100px; text-align: right; padding: 4px 6px; }
 .cmeta .ok { color: var(--good); }
 .cmeta.bad, .cmeta.bad b { color: var(--bad); }
 .fdot { display: inline-block; width: 11px; height: 11px; border-radius: 50%; margin-right: 8px; vertical-align: middle; box-shadow: 0 0 0 1px rgba(128,128,128,.45); }
-.fdot.f0 { background: #111; } .fdot.f1 { background: #d93025; } .fdot.f2 { background: #f2b600; } .fdot.f3 { background: #8fd19e; } .fdot.f4 { background: #12c455; }
+.fdot.f0 { background: #111; } .fdot.f1 { background: #d93025; } .fdot.f2 { background: #f2b600; } .fdot.f3 { background: #8fd19e; } .fdot.f4 { background: #12c455; } .fdot.fn { background: transparent; box-shadow: 0 0 0 1.5px rgba(128,128,128,.7) inset; }
 .tbar { flex: 0 0 90px; height: 8px; background: var(--grid); border-radius: 4px; overflow: hidden; }
 .tbar > span { display: block; height: 100%; background: var(--good); border-radius: 4px; }
 .tbar > span.part { background: var(--warn); }
@@ -4862,7 +4862,7 @@ function renderBudgets() {
   const dotOf = (c, t) => {
     const blank = '<span class="fdot" style="visibility:hidden"></span>'; // keeps names lined up when a row has no dot
     if (row.available[c] < -0.005 || (t && t.outside)) return blank;
-    const n = needOf(c, t); if (!n) return blank;
+    const n = needOf(c, t); if (!n) return '<span class="fdot fn" title="No target set"></span>';
     const full = n.pay || (n.pct >= 0.995 && n.togo <= 0.005), lv = full ? 4 : n.pct >= 0.75 ? 3 : n.pct >= 0.5 ? 2 : n.pct > 0.005 ? 1 : 0;
     return `<span class="fdot f${lv}" title="${full ? 'Fully funded' : Math.round(n.pct * 100) + '% funded'}"></span>`;
   };
