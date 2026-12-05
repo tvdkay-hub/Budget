@@ -149,6 +149,8 @@ table.plan.lite .cmeta { display: flex; }
 .wkb.fut.due { border-color: var(--ink); color: var(--ink); } /* a bill comes out that week */
 .wkb .wkduew { font-style: normal; font-weight: 400; font-size: 10px; }
 .wkb small.wkdueln { color: var(--ink); font-weight: 600; }
+.wkb small.wkpaid { color: var(--good); font-weight: 600; }
+.wkb .wkok { position: absolute; top: 1px; left: 4px; font-size: 9px; font-style: normal; font-weight: 700; color: var(--good); }
 .wkb.cur { box-shadow: inset 0 0 0 2px var(--ink); }
 .wprog .tbar { flex: 0 0 110px; }
 .wprog b { font-weight: 600; color: var(--text-secondary); }
@@ -3582,16 +3584,20 @@ const spendOn = (c, from, to) => {
 const spendBlocks = (c, m) => {
   const S = spendCheckOf(c); if (!S) return null;
   const first = m + '-01', last = addDays(addMonths(m, 1) + '-01', -1), today = todayStr(), out = [], adj = (plan.spendAdj || {})[c] || {};
-  const bills = allBills().filter(b => b.out && !b.done && b.cat === c); // its bills still to pay, to show in the week they come out
+  const allB = allBills().filter(b => b.out && b.cat === c), bills = allB.filter(b => !b.done); // bills still to pay show in the week they come out
+  const names = new Set(allB.map(b => b.name.toLowerCase())), paidTx = []; // bills already paid: bank payments to those names in this category
+  if (names.size) for (const t of txns) if (t.amount < 0 && t.date <= today && !isInternal(t) && names.has(payeeName(t).toLowerCase())) for (const p of partsOf(t)) if (p.cat === c && p.amount < 0) paidTx.push({name: payeeName(t), date: t.date, amount: -p.amount});
+  const paidIn = (s, e) => { const o = {}; for (const x of paidTx) if (x.date >= s && x.date <= e) { const k = x.name + x.date, v = o[k] || (o[k] = {name: x.name, date: x.date, amount: 0}); v.amount = round2(v.amount + x.amount); } return Object.values(o).sort((a, b) => a.date < b.date ? -1 : 1); }; // two on one day count as one payment
   if (S.every === 'quarterly') { // the four calendar quarters of the year on show
     const y = m.slice(0, 4);
     for (let q = 0; q < 4; q++) {
       const s = `${y}-${String(q * 3 + 1).padStart(2, '0')}-01`, e = addDays(addMonths(s.slice(0, 7), 3) + '-01', -1), future = s > today, extra = round2(adj[s] || 0);
       let bank = 0; if (!future) for (const t of txns) if (t.date >= s && t.date <= e && !isInternal(t)) for (const p of partsOf(t)) if (p.cat === c) bank -= p.amount;
       bank = round2(bank); const spent = round2(bank + extra);
-      const due = e < today ? [] : bills.flatMap(b => billDates(b, s, e).map(d => ({name: b.name, date: d, amount: billAmtOn(b, d), outside: b.outside}))).sort((x, y) => x.date < y.date ? -1 : x.date > y.date ? 1 : 0);
-      out.push({s, e, bank, extra, spent, future: future && !extra, cur: s <= today && today <= e, over: S.limit != null && spent > S.limit + 0.005, due, dueSum: round2(due.reduce((n, x) => n + x.amount, 0))});
+      const due = e < today ? [] : bills.flatMap(b => billDates(b, s, e).map(d => ({name: b.name, date: d, amount: billAmtOn(b, d), outside: b.outside, varies: b.varies}))).sort((x, y) => x.date < y.date ? -1 : x.date > y.date ? 1 : 0);
+      out.push({s, e, bank, extra, spent, future: future && !extra, cur: s <= today && today <= e, over: S.limit != null && spent > S.limit + 0.005, due, dueSum: round2(due.reduce((n, x) => n + x.amount, 0)), paid: future ? [] : paidIn(s, e), paidSum: 0});
     }
+    for (const b of out) b.paidSum = round2(b.paid.reduce((n, x) => n + x.amount, 0));
     return {...S, blocks: out};
   }
   let s;
@@ -3599,9 +3605,10 @@ const spendBlocks = (c, m) => {
   else { const a = S.from || nextOnWeekday(first, S.day); s = addDays(a, Math.ceil(daysBetween(a, first) / 14) * 14); }
   for (; s <= last; s = addDays(s, S.len)) {
     const e = addDays(s, S.len - 1), future = s > today, bank = future ? 0 : spendOn(c, s, e), extra = round2(adj[s] || 0), spent = round2(bank + extra);
-    const due = e < today ? [] : bills.flatMap(b => billDates(b, s, e).map(d => ({name: b.name, date: d, amount: billAmtOn(b, d), outside: b.outside}))).sort((x, y) => x.date < y.date ? -1 : x.date > y.date ? 1 : 0);
-    out.push({s, e, bank, extra, spent, future: future && !extra, cur: s <= today && today <= e, over: S.limit != null && spent > S.limit + 0.005, due, dueSum: round2(due.reduce((q, x) => q + x.amount, 0))});
+    const due = e < today ? [] : bills.flatMap(b => billDates(b, s, e).map(d => ({name: b.name, date: d, amount: billAmtOn(b, d), outside: b.outside, varies: b.varies}))).sort((x, y) => x.date < y.date ? -1 : x.date > y.date ? 1 : 0);
+    out.push({s, e, bank, extra, spent, future: future && !extra, cur: s <= today && today <= e, over: S.limit != null && spent > S.limit + 0.005, due, dueSum: round2(due.reduce((q, x) => q + x.amount, 0)), paid: future ? [] : paidIn(s, e), paidSum: 0});
   }
+  for (const b of out) b.paidSum = round2(b.paid.reduce((n, x) => n + x.amount, 0));
   return {...S, blocks: out};
 };
 const spendStripHTML = (c, m) => {
@@ -3609,10 +3616,11 @@ const spendStripHTML = (c, m) => {
   const word = B.every === 'quarterly' ? 'quarter' : B.len === 7 ? 'week' : 'fortnight';
   return `<span class="wkstrip" aria-label="Spending each ${word}">${B.blocks.map(b => {
     const cls = (b.future ? 'fut' : b.over ? 'over' : B.limit == null ? 'nolim' : 'ok') + (b.future && b.dueSum > 0.005 ? ' due' : '');
-    const dueTip = b.due.length ? ` Due${b.future ? '' : ' still'}: ${b.due.map(x => `${x.name} ${fmt2(x.amount)} on ${dayLabel(x.date)}${x.outside ? ' (paid from the offset)' : ''}`).join(', ')}.` : '';
-    const tip = `${shortDay(b.s)} – ${shortDay(b.e)}: ${b.future ? (b.due.length ? 'coming up' : 'not started yet') : `spent ${fmt2(b.spent)}`}${b.extra ? ` (${fmt2(b.bank)} from the bank ${b.extra > 0 ? '+' : '−'} ${fmt2(Math.abs(b.extra))} added by you)` : ''}${B.limit != null ? ` of ${fmt2(B.limit)}${b.over ? `, over by ${fmt2(b.spent - B.limit)}` : ''}` : ''}${b.cur ? ` · this ${word}` : ''}.${dueTip} Click to add or change an amount.`;
+    const paidTip = b.paid.length ? ` Paid: ${b.paid.map(x => `${x.name} ${fmt2(x.amount)} on ${dayLabel(x.date)}`).join(', ')}.` : '';
+    const dueTip = b.due.length ? ` Due${b.future ? '' : ' still'}: ${b.due.map(x => `${x.name} ${x.varies ? 'about ' : ''}${fmt2(x.amount)} on ${dayLabel(x.date)}${x.outside ? ' (paid from the offset)' : ''}`).join(', ')}.` : '';
+    const tip = `${shortDay(b.s)} – ${shortDay(b.e)}: ${b.future ? (b.due.length ? 'coming up' : 'not started yet') : `spent ${fmt2(b.spent)}`}${b.extra ? ` (${fmt2(b.bank)} from the bank ${b.extra > 0 ? '+' : '−'} ${fmt2(Math.abs(b.extra))} added by you)` : ''}${B.limit != null ? ` of ${fmt2(B.limit)}${b.over ? `, over by ${fmt2(b.spent - B.limit)}` : ''}` : ''}${b.cur ? ` · this ${word}` : ''}.${dueTip} ${paidTip} Click to add or change an amount.`;
     const main = b.future ? (b.dueSum > 0.005 ? `<span>${fmt(b.dueSum)}<i class="wkduew"> due</i></span>` : '–') : fmt(b.spent);
-    return `<button type="button" class="wkb ${cls}${b.cur ? ' cur' : ''}" data-wkadj="${esc(c)}" data-wks="${b.s}" title="${esc(tip)}"><small>${B.every === 'quarterly' ? 'Q' + (+b.s.slice(5, 7) + 2) / 3 + ' ' + b.s.slice(0, 4) : shortDay(b.s)}</small>${main}${!b.future && b.dueSum > 0.005 ? `<small class="wkdueln">+${fmt(b.dueSum)} due</small>` : ''}${b.extra ? '<i class="wkadj">✎</i>' : ''}</button>`;
+    return `<button type="button" class="wkb ${cls}${b.cur ? ' cur' : ''}" data-wkadj="${esc(c)}" data-wks="${b.s}" title="${esc(tip)}"><small>${B.every === 'quarterly' ? 'Q' + (+b.s.slice(5, 7) + 2) / 3 + ' ' + b.s.slice(0, 4) : shortDay(b.s)}</small>${main}${!b.future && b.dueSum > 0.005 ? `<small class="wkdueln">+${fmt(b.dueSum)} due</small>` : b.paid.length ? `<small class="wkpaid">✓ ${fmt(b.paidSum)} paid</small>` : ''}${b.paid.length && b.dueSum > 0.005 ? '<i class="wkok" title="A bill was paid this week">✓</i>' : ''}${b.extra ? '<i class="wkadj">✎</i>' : ''}</button>`;
   }).join('')}</span>`;
 };
 // Click a block: add money spent that isn't in the bank (or take some off). Asks for the extra, not the total.
