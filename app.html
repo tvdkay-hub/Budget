@@ -95,7 +95,7 @@ table.plan tr.cat { cursor: pointer; }
 table.plan tr.cat:hover td { background: var(--bg); }
 table.plan tr.sel td { background: color-mix(in srgb, var(--series-1) 12%, var(--surface-1)); }
 input.asg { width: 100px; text-align: right; padding: 4px 6px; }
-.pill { display: inline-block; min-width: 84px; text-align: right; padding: 2px 9px; border-radius: 999px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.pill { display: inline-block; min-width: 84px; text-align: right; padding: 2px 9px; border-radius: 999px; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; } /* nowrap: "! $33.57" stays on one line */
 .pill.zero { background: var(--grid); color: var(--text-secondary); }
 .pill.has { background: color-mix(in srgb, var(--good) 22%, transparent); }
 .pill.under { background: color-mix(in srgb, var(--warn) 28%, transparent); }
@@ -254,6 +254,7 @@ button.sorth:hover { color: var(--text-primary); }
 .menu button:hover, .menu button:focus-visible { background: var(--bg); }
 /* ---- Adding and deleting categories ---- */
 button.btn.grpadd { padding: 0 7px; margin-left: 6px; font-size: 12px; line-height: 18px; color: var(--text-secondary); }
+@media (pointer: coarse) { button.btn.grpadd { min-height: 0; width: 30px; height: 30px; padding: 0; } } /* touch: a small square, not a 40px-tall sliver */
 .catlist { max-height: 52vh; overflow: auto; margin-top: 12px; border: 1px solid var(--border); border-radius: 8px; }
 .catgrp { position: sticky; top: 0; background: var(--bg); font-size: 12px; font-weight: 600; color: var(--text-secondary); text-transform: uppercase; letter-spacing: .03em; padding: 6px 10px; }
 .catrow { display: flex; align-items: center; gap: 10px; padding: 5px 10px; border-top: 1px solid var(--border); }
@@ -741,6 +742,7 @@ header h1 { margin: 0 8px 0 0; }
   table.plan th, table.plan td { padding: 8px 4px; }
   table.plan th:first-child, table.plan td:first-child { padding-left: 10px; }
   input.asg { width: 58px; padding-left: 4px; padding-right: 4px; }
+  @supports (field-sizing: content) { input.asg { field-sizing: content; width: auto; min-width: 58px; max-width: 88px; } } /* grows to fit "-128.82" */
   table.plan td:first-child { overflow-wrap: anywhere; } /* long text in the name column wraps instead of pushing the table wider than the screen */
   .cstat { white-space: normal; }
   .fcbalc { display: none; }
@@ -4107,6 +4109,7 @@ function renderBudgets() {
   const paceBadge = c => { const p = paceOf(c); return p ? ` <span class="tbadge pace-${p.cls}" title="${esc(p.tip)}">${p.text}</span>` : ''; };
   // Save-up targets: on track, behind or ahead of the same amount every month since you set it
   const trackBadge = c => { const x = ti[c], k = x && x.track; if (!k || row.available[c] < -0.005) return '';
+    if (k.state === 'ok' && x.under > 0.005 && !paidByPay(FP, c)) return ''; // this month's share isn't in yet: "on track" would contradict Needs money
     const text = k.state === 'behind' ? `${fmt2(k.gap)} behind` : k.state === 'ahead' ? `${fmt2(k.gap)} ahead` : 'on track';
     return ` <span class="tbadge${k.state === 'behind' ? ' pace-fast' : ''}" title="${esc(trackLine(x, plan.targets[c].amount))}">${text}</span>`; };
   const dueWrap = (c, n, html) => { const d = dueOf(c, n); return d ? `<span class="${d.cls}" title="${esc(d.tip)}">${html}</span>` : html; };
