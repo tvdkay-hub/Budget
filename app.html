@@ -107,6 +107,8 @@ input.asg { width: 100px; text-align: right; padding: 4px 6px; }
 .cmeta b { color: var(--text-secondary); font-weight: 600; }
 .cmeta .ok { color: var(--good); }
 .cmeta.bad, .cmeta.bad b { color: var(--bad); }
+.fdot { display: inline-block; width: 11px; height: 11px; border-radius: 50%; margin-right: 8px; vertical-align: middle; box-shadow: 0 0 0 1px rgba(128,128,128,.45); }
+.fdot.f0 { background: #111; } .fdot.f1 { background: #d93025; } .fdot.f2 { background: #f2b600; } .fdot.f3 { background: #8fd19e; } .fdot.f4 { background: #12c455; }
 .tbar { flex: 0 0 90px; height: 8px; background: var(--grid); border-radius: 4px; overflow: hidden; }
 .tbar > span { display: block; height: 100%; background: var(--good); border-radius: 4px; }
 .tbar > span.part { background: var(--warn); }
@@ -133,8 +135,10 @@ table.plan.lite .wcol { display: none; }
 table.plan.lite .cmeta { display: flex; }
 .wprog { display: inline-flex; align-items: center; gap: 8px; }
 /* Spend check: one block per week/fortnight on a Budget row */
-.wkstrip { float: right; display: inline-flex; gap: 3px; margin-left: 12px; }
-.wkb { font: inherit; color: inherit; border: 0; cursor: pointer; position: relative; display: inline-flex; flex-direction: column; align-items: center; box-sizing: border-box; width: 68px; min-height: 38px; justify-content: center; white-space: nowrap; padding: 2px 4px; border-radius: 6px; font-size: 12px; font-weight: 600; line-height: 1.25; }
+.catcell { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.catcell .catl { flex: 1 1 0; min-width: 0; }
+.wkstrip { flex: none; display: inline-flex; gap: 3px; margin-left: 12px; }
+.wkb { font: inherit; color: inherit; border: 0; cursor: pointer; position: relative; display: inline-flex; flex-direction: column; align-items: center; box-sizing: border-box; width: 68px; height: 52px; overflow: hidden; justify-content: center; white-space: nowrap; padding: 2px 4px; border-radius: 6px; font-size: 12px; font-weight: 600; line-height: 1.25; }
 .wkb .wkadj { position: absolute; top: 1px; right: 3px; font-size: 9px; font-style: normal; opacity: .7; }
 .wkb:hover { filter: brightness(.95); }
 .wkb small { font-size: 10px; font-weight: 400; color: var(--text-muted); }
@@ -279,7 +283,8 @@ button.btn:disabled { opacity: .45; cursor: default; }
 #toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); background: var(--text-primary); color: var(--surface-1); padding: 8px 16px; border-radius: 8px; font-size: 13px; z-index: 60; box-shadow: 0 6px 20px rgba(0, 0, 0, .2); }
 /* ---- Payee names, upcoming bills ---- */
 .pbtn { background: none; border: 0; padding: 0; font: inherit; font-weight: 500; color: inherit; cursor: pointer; text-align: left; }
-button.catname { background: none; border: 0; padding: 0; font: inherit; color: inherit; cursor: pointer; text-align: left; }
+button.catname { background: none; border: 0; padding: 0; font: inherit; color: inherit; cursor: pointer; text-align: left; display: inline-flex; align-items: center; max-width: 100%; }
+button.catname .fdot { flex: none; }
 .pbtn:hover { text-decoration: underline; }
 .bill { padding: 6px 0; border-bottom: 1px solid var(--border); }
 /* ---- Bills tab, unusual charges, tags, net worth, printable report ---- */
@@ -4851,8 +4856,15 @@ function renderBudgets() {
     else if (wt) { bits.push(pillOf(dueWrap(c, n, (paidMonth(c, n, done) ? 'next ' : '') + wt))); const bl = billsOf(c); if (bl.length === 1) bits.push(pillOf(`${fmt2(bl[0].amount)} bill`)); }
     const pl = n && n.pay ? '' : planOf(c);
     if (pl) bits.push(pl);
-    const bar = n ? barHTML(n, done) : '';
-    return `<div class="cmeta"${tip}>${bar}<span class="pills">${bits.join('')}</span></div>`;
+    return `<div class="cmeta" style="display:none"><span class="pills">${bits.join('')}</span></div>`; // hidden: the pop-up reads these chips
+  };
+  // One coloured dot per row instead of a progress bar: black none, red under half, yellow half, light green most, bright green fully funded
+  const dotOf = (c, t) => {
+    const blank = '<span class="fdot" style="visibility:hidden"></span>'; // keeps names lined up when a row has no dot
+    if (row.available[c] < -0.005 || (t && t.outside)) return blank;
+    const n = needOf(c, t); if (!n) return blank;
+    const full = n.pay || (n.pct >= 0.995 && n.togo <= 0.005), lv = full ? 4 : n.pct >= 0.75 ? 3 : n.pct >= 0.5 ? 2 : n.pct > 0.005 ? 1 : 0;
+    return `<span class="fdot f${lv}" title="${full ? 'Fully funded' : Math.round(n.pct * 100) + '% funded'}"></span>`;
   };
   const colsOf = (c, t) => {
     const tip = t ? ` title="Target: ${esc(t.label)}"` : '';
@@ -4878,7 +4890,7 @@ function renderBudgets() {
     else if (av > 0.005) pill = 'has';
     const fl = flagOf(c);
     return `<tr class="cat${selCat === c ? ' sel' : ''}${fl ? ' flag-' + fl.cls : av < -0.005 ? ' flag-bad' : ''}" data-cat="${esc(c)}">
-      <td>${spendStripHTML(c, m)}<button type="button" class="catname" data-catpick="${esc(c)}" title="Open an overview of this category">${esc(c)}</button>${isHidden(c) ? ' <span class="tbadge" title="You hid this category, but something happened in it this month, so it\'s showing. It will hide itself again next month if nothing else happens.">hidden</span>' : ''}${isFixed(c) ? ' <span class="tbadge" title="Comes out regardless: left out of your spending figures">fixed</span>' : ''}${FAMILY && t && t.outside ? `${ofInfo() ? ` <span class="muted offnow" title="What's left to draw in the offset today">Offset: <b>${fmt2(ofInfo().now)}</b> available</span>` : ''} <button type="button" class="btn sm" data-offavail title="Type what your bank says is available to draw in the offset now">Update offset</button>` : ''}${paceBadge(c)}${fl ? (fl.amt > 0.005 ? ` <button type="button" class="rowflag ${fl.cls}" data-catpick="${esc(c)}" title="${esc(fl.tip)} Click for details.">${esc(fl.label)}</button>` : ` <span class="rowflag ${fl.cls}" title="${esc(fl.tip)}">${esc(fl.label)}</span>`) : ''}${metaOf(c, t)}</td>${colsOf(c, t)}
+      <td><div class="catcell"><div class="catl"><button type="button" class="catname" data-catpick="${esc(c)}" title="Open an overview of this category">${dotOf(c, t)}<span>${esc(c)}</span></button>${isHidden(c) ? ' <span class="tbadge" title="You hid this category, but something happened in it this month, so it\'s showing. It will hide itself again next month if nothing else happens.">hidden</span>' : ''}${FAMILY && t && t.outside ? `${ofInfo() ? ` <span class="muted offnow" title="What's left to draw in the offset today">Offset: <b>${fmt2(ofInfo().now)}</b> available</span>` : ''} <button type="button" class="btn sm" data-offavail title="Type what your bank says is available to draw in the offset now">Update offset</button>` : ''}${paceBadge(c)}${metaOf(c, t)}</div>${spendStripHTML(c, m)}</div></td>${colsOf(c, t)}
       <td class="num"><input type="text" inputmode="decimal" class="asg" data-asg="${esc(c)}" value="${row.assigned[c] ? row.assigned[c].toFixed(2) : ''}" placeholder="0.00" title="Type an amount. +50 adds, -20 takes away."></td>
       <td class="num">${fmt2(row.activity[c])}</td>
       <td class="num"><span class="pill ${pill}">${fmt2(av)}</span>${Math.abs(row.activity[c] || 0) >= 0.005 ? `<span class="mact">${row.activity[c] < 0 ? fmt2(-row.activity[c]) + ' spent' : fmt2(row.activity[c]) + ' in'}</span>` : ''}</td>
@@ -6117,7 +6129,6 @@ function drawCatOverview() {
   $('#coTitle').textContent = c;
   $('#coBody').innerHTML = `<div class="co-av"><b>${fmt2(av)}</b><span class="muted">available · ${fmt2(row.assigned[c] || 0)} assigned · ${fmt2(spent)} spent in ${monthLabel(m)}</span></div>
     <ul class="co-lines">${lines.map(([k, t]) => `<li class="${k}">${t}</li>`).join('')}</ul>
-    ${facts.length ? `<ul class="co-facts muted" style="margin:8px 0 0;padding-left:18px;font-size:13px">${facts.map(f => `<li>${esc(f)}</li>`).join('')}</ul>` : ''}
     ${noRta && !(r && r.moves.length) ? `<p class="muted" style="font-size:12px;margin:10px 0 0">You have no unassigned money left (Ready to Assign is $0.00). To fix this now, use <b>Move money</b> to borrow from another category.</p>` : ''}
     ${amts.length || (r && r.moves.length) ? `<div class="co-sec">Add money</div><div class="btnlist">${amts.map(([l, a]) => `<button type="button" class="btn sm" data-coamt="${a}">${l} ${fmt2(a)}</button>`).join('')}${r.moves.map(mv => `<button type="button" class="btn sm take" data-cotake="${esc(mv.from)}" data-amt="${mv.amount}">Take ${fmt2(mv.amount)} from ${esc(mv.from)}</button>`).join('')}</div>${amts.length ? `<p class="muted" style="font-size:12px;margin:6px 0 0">From Ready to Assign (${fmt2(Math.max(0, row.rta))} available).</p>` : ''}` : ''}
     <div class="co-sec">More</div>
