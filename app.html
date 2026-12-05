@@ -1936,13 +1936,21 @@ function handPaid(own) {
   // and category: your own bills only count as paid up to the bank's newest day, so an early one would be expected again (counted twice)
   const bd = bankEnd(), early = txns.filter(t => !t.manual && t.date <= bd && t.date >= addDays(bd, -3));
   if (!hand.length && !early.length) return used;
-  const sameMoney = (t, b) => (t.amount < 0) === !!b.out && Math.abs(Math.abs(t.amount) - b.amount) < 0.011;
-  const pays = b => hand.find(t => !used.has(t.id) && sameMoney(t, b) && Math.abs(daysBetween(t.date, b.next)) <= 7)
-    || (b.cat && early.find(t => !used.has(t.id) && sameMoney(t, b) && t.cat === b.cat && daysBetween(t.date, b.next) >= 1 && daysBetween(t.date, b.next) <= (b.days && b.days <= 8 ? 2 : 3)));
+  const sameDir = (t, b) => (t.amount < 0) === !!b.out, sameMoney = (t, b) => sameDir(t, b) && Math.abs(Math.abs(t.amount) - b.amount) < 0.011;
+  // One payment of that amount, or else two or more from the same payee on the same day that add up to it to the cent ($25.49 + $10.49 for a $35.98 bill)
+  const match = (list, b, ok) => {
+    const one = list.find(t => !used.has(t.id) && sameMoney(t, b) && ok(t));
+    if (one) return [one];
+    const by = {};
+    for (const t of list) if (!used.has(t.id) && sameDir(t, b) && ok(t)) (by[t.date + '|' + payeeName(t).toLowerCase()] ||= []).push(t);
+    return Object.values(by).find(g => g.length > 1 && Math.abs(Math.abs(g.reduce((s, t) => s + t.amount, 0)) - b.amount) < 0.011) || null;
+  };
+  const pays = b => match(hand, b, t => Math.abs(daysBetween(t.date, b.next)) <= 7)
+    || (b.cat && match(early, b, t => t.cat === b.cat && daysBetween(t.date, b.next) >= 1 && daysBetween(t.date, b.next) <= (b.days && b.days <= 8 ? 2 : 3)));
   for (const b of own) {
     if (b.done) continue;
-    for (let n = 0, t; n < 24 && (t = pays(b)); n++) {
-      used.add(t.id);
+    for (let n = 0, ts; n < 24 && (ts = pays(b)); n++) {
+      for (const t of ts) used.add(t.id);
       if (b.rhythm === 'once') { b.done = true; break; }
       b.k0++; b.next = dueOn(b, b.k0);
     }
