@@ -898,7 +898,7 @@ try { var d = document.documentElement, th = localStorage.getItem('budget-theme'
     </div>
     <div class="row" style="justify-content:flex-end;margin-top:16px">
       <button class="btn" value="cancel" formnovalidate>Cancel</button>
-      <button class="btn primary" value="ok">Move</button>
+      <button class="btn primary" value="ok" id="mvOk">Move</button>
     </div>
   </form>
 </dialog>
@@ -2448,7 +2448,7 @@ function phoneSummary(today = todayStr()) {
     const P = computePlan(m), groups = {};
     row = P.by[m];
     for (const [n, k, g = 'Other'] of allCats()) if (k !== 'income') (groups[g] = groups[g] || []).push(n);
-    s.budget = {month: m, rta: row.rta, groups: [...GROUPS, ...Object.keys(groups).filter(g => !GROUPS.includes(g))].filter(g => groups[g]).map(g => ({name: g, cats: groups[g].map(c => {
+    s.budget = {month: m, rta: rtaShown(row, m), groups: [...GROUPS, ...Object.keys(groups).filter(g => !GROUPS.includes(g))].filter(g => groups[g]).map(g => ({name: g, cats: groups[g].map(c => {
       const t = targetInfo(c, m, row);
       return {name: c, assigned: round2(row.assigned[c]), spent: round2(-row.activity[c]), available: round2(row.available[c]), target: t ? t.label : '', need: t ? t.under : 0};
     })}))};
@@ -2817,7 +2817,7 @@ function leftoverOffer() {
   if (!A || !goals.length) return null;
   const prev = addDays(A.start, -7), rec = (plan.weeks || {})[prev];
   if (!rec || (plan.rolled || {})[prev]) return null;
-  const left = Math.floor(rec.w - weekSpentFor(prev)), m = thisMonth(), P = computePlan(m), rta = P && P.by[m] ? Math.floor(P.by[m].rta) : 0, move = Math.min(left, rta);
+  const left = Math.floor(rec.w - weekSpentFor(prev)), m = thisMonth(), P = computePlan(m), rta = P && P.by[m] ? Math.floor(rtaShown(P.by[m], m)) : 0, move = Math.min(left, rta);
   if (left < 1) return null;
   const sh = goalShares(goals.length);
   let rest = Math.max(0, move);
@@ -3013,7 +3013,7 @@ function soonHTML(m, P, f) {
     tips: f.pts.map(p => `<b>${dayLabel(p.date)}</b><br>Balance about ${fmt2(p.bal)}` + (byDay[p.date] || []).map(e => `<br>${esc(e.name)} ${fmt2(e.amount)}${e.outside ? ' (paid from the offset)' : ''}`).join(''))});
   const until = addDays(today, 14), soon = f.events.filter(e => e.date <= until);
   // Bills checked against their category, then Ready to Assign, then pay that comes in before them (see billCover)
-  const outs = soon.filter(e => e.amount < 0), covers = P && P.by[m] ? billCover(outs.map(e => ({date: e.date, amount: -e.amount, cat: e.cat, outside: e.outside})), P.by[m], f.events.filter(e => e.amount > 0)) : [];
+  const outs = soon.filter(e => e.amount < 0), covers = P && P.by[m] ? billCover(outs.map(e => ({date: e.date, amount: -e.amount, cat: e.cat, outside: e.outside})), P.by[m], f.events.filter(e => e.amount > 0), m) : [];
   outs.forEach((e, i) => { e.cover = covers[i]; });
   const status = e => e.amount > 0 ? '<span class="muted">money in</span>' : coverText(e.cover, e.cat, true);
   const funded = e => e.cover && e.cover.have > 0.005 ? `${fmt2(e.cover.have)} of ${fmt2(e.cover.of)}` : '';
@@ -3115,7 +3115,7 @@ function plainHTML(m, P, f, pd, b) {
     const nextIn = `the next money in on ${shortDay(nx.date)} (${esc(nameList([...new Set(ins.map(e => e.name))]))})`;
     const mine = before.filter(e => !e.outside);
     if (mine.length) {
-      const cov = row ? billCover(mine.map(e => ({date: e.date, amount: -e.amount, cat: e.cat})), row, f.events.filter(e => e.amount > 0)) : [];
+      const cov = row ? billCover(mine.map(e => ({date: e.date, amount: -e.amount, cat: e.cat})), row, f.events.filter(e => e.amount > 0), m) : [];
       const short = round2(cov.filter(c => c.state === 'short').reduce((t, c) => t + c.short, 0));
       s = `Before ${nextIn}, <b>${fmt2(-mine.reduce((t, e) => t + e.amount, 0))}</b> of bills come out (${esc(nameList(mine.map(e => `${e.name} ${fmt2(-e.amount)}`)))})`
         + (!row ? '.' : short > 0.005 ? `, and <span style="color:var(--warn)">${fmt2(short)} of that isn't covered yet</span>.` : ', and they\'re covered.');
@@ -3823,12 +3823,13 @@ function ageOfMoney(until) {
 }
 
 // Where to take money from when covering an overspent category
-function bestSource(P, row, need, exclude) {
+function bestSource(P, m, need, exclude) {
+  const row = P.by[m], rta = rtaShown(row, m);
   // Ready to Assign first (if it covers the need), then everyday/non-bill categories (largest balance), then bill categories, then the credit card; never savings
   const grp = Object.fromEntries(allCats().map(([n, , g]) => [n, g]));
   const best = ok => P.budgetCats.filter(x => x !== exclude && ok(x, grp[x]) && row.available[x] > 0).sort((a, b) => row.available[b] - row.available[a])[0];
   const saving = g => g === 'Savings goals' || g === 'Transfers & savings';
-  if (row.rta >= need - 0.005 && row.rta > 0) return '__RTA';
+  if (rta >= need - 0.005 && rta > 0) return '__RTA';
   return best((x, g) => !saving(g) && g !== 'Bills & commitments')
     || best((x, g) => g === 'Bills & commitments' && x !== 'Credit Card')
     || best(x => x === 'Credit Card')
@@ -3836,27 +3837,28 @@ function bestSource(P, row, need, exclude) {
 }
 
 function openMove(m, P, {from = '__RTA', to = '', amt = ''} = {}) {
-  const row = P.by[m];
-  const opts = `<option value="__RTA">Ready to Assign (${fmt2(row.rta)})</option>` +
+  const row = P.by[m], rta = rtaShown(row, m);
+  const opts = `<option value="__RTA">Ready to Assign (${fmt2(rta)})</option>` +
     P.budgetCats.map(c => `<option value="${esc(c)}">${esc(c)} (${fmt2(row.available[c])})</option>`).join('');
   $('#mvFrom').innerHTML = opts; $('#mvTo').innerHTML = opts;
   $('#mvFrom').value = from;
   $('#mvTo').value = to || (from === '__RTA' ? P.budgetCats[0] : '__RTA');
   const d = $('#moveDlg'); d.dataset.month = m; d.returnValue = '';
-  moveAvail = f => Math.max(0, round2(f === '__RTA' ? row.rta : (row.available[f] || 0)));
+  moveAvail = f => Math.max(0, round2(f === '__RTA' ? rta : (row.available[f] || 0)));
   const cap = moveAvail(from);
   $('#mvAmt').value = amt ? round2(Math.min(amt, cap)).toFixed(2) : '';
   moveLimit();
   d.showModal();
   $('#mvAmt').focus();
 }
-// Never take more than the "From" budget holds (so it can't go below $0)
+// Never take more than the "From" budget holds (so it can't go below $0). Move is greyed out, with the reason, when there's nothing to move.
 let moveAvail = () => 0;
 function moveLimit(clamp) {
-  const cap = moveAvail($('#mvFrom').value), a = $('#mvAmt');
+  const from = $('#mvFrom').value, cap = moveAvail(from), a = $('#mvAmt'), same = from === $('#mvTo').value;
   a.max = cap.toFixed(2);
-  $('#mvMax').textContent = `(up to ${fmt2(cap)} available)`;
   if (clamp && parseFloat(a.value) > cap) a.value = cap.toFixed(2);
+  $('#mvMax').textContent = same ? '(pick a different From and To)' : cap < 0.005 ? `(${from === '__RTA' ? 'Ready to Assign' : from} has $0.00 to move)` : `(up to ${fmt2(cap)} available)`;
+  $('#mvOk').disabled = same || cap < 0.005;
 }
 
 function autoAssign(kind, m, P) {
@@ -3873,7 +3875,7 @@ function autoAssign(kind, m, P) {
   if (kind === 'bills' || kind === 'goals') { // fill only bills (tier 1) or only savings goals, most urgent first, within Ready to Assign
     const list = kind === 'bills' ? fundOrder(m, P).filter(x => priorityOf(x.c) === 1)
       : goalList().filter(c => P.budgetCats.includes(c)).map(c => ({c, want: (targetInfo(c, m, row) || {}).under || 0})).filter(x => x.want > 0.005);
-    let have = Math.max(0, round2(row.rta)), given = 0;
+    let have = Math.max(0, round2(rtaShown(row, m))), given = 0;
     for (const x of list) {
       if (have < 0.005) break;
       const v = round2(Math.min(x.want, have));
@@ -3900,6 +3902,7 @@ function autoAssign(kind, m, P) {
     toast(n ? `Took back ${fmt2(back)} from ${n} ${n === 1 ? 'category' : 'categories'}` : kind === 'unused' ? 'No unused money to take back' : 'Nothing is over its target');
     return;
   }
+  let n = 0, added = 0;
   for (const c of P.budgetCats) {
     const cur = row.assigned[c] || 0;
     let v = 0;
@@ -3908,8 +3911,12 @@ function autoAssign(kind, m, P) {
     else if (kind === 'lastAssigned') v = (plan.assigned[prevM] || {})[c] || 0;
     else if (kind === 'lastSpent') v = Math.max(0, P.spent(prevM, c));
     else if (kind === 'avgSpent') v = Math.ceil([1, 2, 3].reduce((s, i) => s + Math.max(0, P.spent(addMonths(m, -i), c)), 0) / 3);
-    if (v > 0) setAssigned(m, c, v);
+    if (v > 0) { setAssigned(m, c, v); n++; added = round2(added + v - cur); }
   }
+  // Always say what happened, even when nothing changed
+  if (n) toast(`Assigned ${fmt2(added)} to ${n} ${n === 1 ? 'category' : 'categories'}`);
+  else toast(kind === 'paid' ? "Nothing is overspent, so there's nothing to cover"
+    : `Nothing changed. This only fills categories with nothing assigned, and none of them had ${kind === 'lastAssigned' ? 'money assigned last month' : 'spending to copy'}.`, 5000);
 }
 
 // Fund targets with the money you actually have (Ready to Assign), most urgent first: overspent categories, then bills due
@@ -3936,10 +3943,11 @@ function fundTargets(m, P) {
     if (!given && waiting > 0.005) toast(FP.srcs[0].amount > 0.005 ? `Nothing needs money before your next pay. ${fmt2(waiting)} comes from your pay as it arrives.${spare}` : `Nothing in Ready to Assign yet. Targets need ${fmt2(waiting)}: fund them when your next pay comes in.`);
     else if (waiting > 0.005) toast(`Assigned ${fmt2(given)} for what's due before your pay, bills first. ${fmt2(waiting)} more waits for your next pay.${spare}`);
     else if (given) toast(`Assigned ${fmt2(given)}: all targets funded`);
+    else toast('All targets are already funded. Nothing to add.');
     return {given, waiting};
   }
   const row = P.by[m], list = fundOrder(m, P), total = round2(list.reduce((s, x) => s + x.want, 0));
-  let have = Math.max(0, round2(row.rta)), given = 0;
+  let have = Math.max(0, round2(rtaShown(row, m))), given = 0;
   for (const x of list) {
     if (have < 0.005) break;
     const v = round2(Math.min(x.want, have));
@@ -3950,6 +3958,7 @@ function fundTargets(m, P) {
   if (!given && waiting > 0.005) toast(`Nothing in Ready to Assign yet. Targets need ${fmt2(waiting)}: fund them when your next pay comes in.`);
   else if (waiting > 0.005) toast(`Assigned ${fmt2(given)}, most urgent first. ${fmt2(waiting)} more waits for your next pay.`);
   else if (given) toast(`Assigned ${fmt2(given)}: all targets funded`);
+  else toast('All targets are already funded. Nothing to add.');
   return {given, waiting};
 }
 
@@ -3968,15 +3977,15 @@ function paidByPay(FP, c) {
 function fundingPlan(m, P) {
   const today = todayStr();
   if (m !== today.slice(0, 7)) return null;
-  const row = P.by[m], end = addDays(addMonths(m, 1) + '-01', -1);
-  const srcs = [{date: today, amount: Math.max(0, round2(row.rta)), now: true}];
+  const row = P.by[m], end = addDays(addMonths(m, 1) + '-01', -1), rta = rtaShown(row, m);
+  const srcs = [{date: today, amount: Math.max(0, round2(rta)), now: true}];
   for (const e of moneyIn(today)) if (e.date > today && e.date <= end) {
     const s = srcs.find(x => !x.now && x.date === e.date);
     if (s) s.amount = round2(s.amount + e.amount); else srcs.push({date: e.date, amount: round2(e.amount)});
   }
   srcs.sort((a, b) => a.now ? -1 : b.now ? 1 : a.date < b.date ? -1 : a.date > b.date ? 1 : 0);
   // Over-assigned (Ready to Assign below zero): that has to be made good out of the next pay first, before anything else is funded
-  let debt = round2(Math.max(0, -row.rta));
+  let debt = round2(Math.max(0, -rta));
   for (const s of srcs) if (!s.now && debt > 0.005) { const v = Math.min(debt, s.amount); s.amount = round2(s.amount - v); debt = round2(debt - v); }
   for (const s of srcs) s.left = s.amount;
   const payDays = srcs.filter(s => !s.now).map(s => s.date);
@@ -4004,7 +4013,7 @@ function fundingPlan(m, P) {
       const day = Number.isInteger(tg.day) ? tg.day : SETTINGS.weekStartDay, wl = weeksLeft(m, day), build = !isTopUpCat(c);
       if (wl.starts[1]) {
         const opt = build ? Math.min(tg.amount, Math.max(0, round2(tg.amount * (weeksStarted(m, day, wl.cur) + 1) - (row.assigned[c] || 0)))) : Math.max(0, round2(tg.amount - Math.max(0, av)));
-        topNext[c] = {date: wl.starts[1], amount: tg.amount, build, met: rest < 0.005, opt: Math.min(opt, Math.max(0, row.rta))};
+        topNext[c] = {date: wl.starts[1], amount: tg.amount, build, met: rest < 0.005, opt: Math.min(opt, Math.max(0, rta))};
       }
     }
     if (rest < 0.005) continue;
@@ -4140,7 +4149,7 @@ function amountMenu(anchor, total, onPick) {
 }
 // How much of `amt` Ready to Assign can really cover this month (never more than it holds). Says so when it holds nothing.
 function rtaCap(m, amt, quiet) {
-  const left = Math.max(0, computePlan(m).by[m].rta || 0), got = round2(Math.min(amt, left));
+  const left = Math.max(0, rtaShown(computePlan(m).by[m], m) || 0), got = round2(Math.min(amt, left));
   if (got < 0.005 && !quiet) toast('Ready to Assign is $0.00, so there is nothing to add. Use Move money or Take from another category.', 5000);
   return got < 0.005 ? 0 : got;
 }
@@ -4188,7 +4197,7 @@ function billsFirstRows(m) {
 }
 let ppState = null;
 function openPayPlan(np) {
-  const m = thisMonth(), rows = payPlanRows(m), rta = Math.max(0, round2(computePlan(m).by[m].rta));
+  const m = thisMonth(), rows = payPlanRows(m), rta = Math.max(0, round2(rtaShown(computePlan(m).by[m], m)));
   const label = np ? payLabel(np) : '';
   if (np && (!rows.length || rta < 0.005)) { // nothing needs money right now: note it and move on
     markPayOffered(np.ids); plan.payWaiting = null; savePlan();
@@ -4237,7 +4246,7 @@ function payPlanLater() { // "Not now": keeps a line on the Budget tab so it can
 const GROCERY_FLOOR = 50; // a Groceries budget already at its target only gets topped up to this much
 function autoAssignPlan(m) {
   if (m !== thisMonth()) return null;
-  const P = computePlan(m), row = P.by[m], rta = Math.max(0, round2(row.rta));
+  const P = computePlan(m), row = P.by[m], rta = Math.max(0, round2(rtaShown(row, m)));
   if (rta < 0.005) return null;
   const rows = billsFirstRows(m).map(r => ({...r, step: 1}));
   const nowOf = Object.fromEntries(rows.map(r => [r.c, r.amount]));
@@ -4346,9 +4355,11 @@ function cardPot(row, m) {
   const pot = KIND['Credit Card'] ? Math.min(owed, Math.max(0, round2(row.available['Credit Card'] || 0))) : 0; // what you've put in the card's own category
   return {owed, back: round2(owed + (row.cardPaid || 0)), unfunded: 0, pot, short: round2(owed - pot)}; // back: Ready to Assign doesn't lose the card debt, only the money you assign to the card
 }
+// Ready to Assign as the page shows it (a card paid over time has its debt added back, see cardPot). Every "how much can I assign" check uses this, not row.rta.
+function rtaShown(row, m) { const cp = cardPot(row, m); return cp ? round2(row.rta + cp.back) : row.rta; }
 // Put `amt` into the card's category, but only what Ready to Assign (as shown, with the card debt added back) can cover
 function allocToCard(m, c, amt) {
-  const row = computePlan(m).by[m], cp = cardPot(row, m), left = Math.max(0, round2(cp ? row.rta + cp.back : row.rta)), g = round2(Math.min(amt, left));
+  const row = computePlan(m).by[m], left = Math.max(0, round2(rtaShown(row, m))), g = round2(Math.min(amt, left));
   if (g < 0.005) { toast('Ready to Assign is $0.00, so there is nothing to allocate. Move money in from another category first.', 5000); return; }
   setAssigned(m, c, round2(((plan.assigned[m] || {})[c] || 0) + g)); refresh();
   toast(g < amt - 0.005 ? `Allocated ${fmt2(g)} to ${c} (all that was left in Ready to Assign)` : `Allocated ${fmt2(g)} to ${c}`);
@@ -4365,7 +4376,7 @@ document.addEventListener('click', e => { // "Allocate": put the pay-off plan's 
 document.addEventListener('click', e => { // "Move money in": open Move money, aimed at the card's category
   const b = e.target.closest && e.target.closest('[data-cardmove]'); if (!b) return;
   const m = thisMonth(), P = computePlan(m), c = b.dataset.cardmove;
-  const from = P.budgetCats.filter(x => x !== c).sort((x, y) => (P.by[m].available[y] || 0) - (P.by[m].available[x] || 0))[0] || '__RTA';
+  const from = bestSource(P, m, Infinity, c); // same order as Cover it: everyday categories first, savings never (Ready to Assign is already too low here)
   openMove(m, P, {from, to: c});
 });
 document.addEventListener('click', e => { // "Pay card": a transfer from your bank account to the card
@@ -4689,7 +4700,7 @@ function renderBudgets() {
     bindSettings();
     return;
   }
-  const P = computePlan(m), row = P.by[m];
+  const P = computePlan(m), row = P.by[m], rtaNow = rtaShown(row, m); // Ready to Assign as shown (card debt added back): what every button here can assign
   if (selCat && !P.budgetCats.includes(selCat)) selCat = null;
   const ti = Object.fromEntries(P.budgetCats.map(c => [c, targetInfo(c, m, row)]));
   const under = P.budgetCats.reduce((s, c) => s + (ti[c] ? ti[c].under : 0), 0);
@@ -4805,9 +4816,9 @@ function renderBudgets() {
     if (!r) return '';
     const bits = [], nx = r.later[0], sum = f => round2(r.late.filter(f).reduce((s, l) => s + l.amount, 0));
     const wont = sum(l => !l.date && l.x.tier >= 3);
-    if (r.now > 0.005) bits.push(`<button type="button" class="btn sm sugg" data-sugg="${esc(c)}" title="From Ready to Assign (${fmt2(Math.max(0, row.rta))} available)">${suggVerb(c)} ${fmt2(r.now)}</button><button type="button" class="btn sm sugg amt-more" data-amtmenu="assign" data-cat="${esc(c)}" data-amt="${r.now}" title="Choose how much: all, 75%, 50% or 25%" aria-label="Choose how much">▾</button>`);
+    if (r.now > 0.005) bits.push(`<button type="button" class="btn sm sugg" data-sugg="${esc(c)}" title="From Ready to Assign (${fmt2(Math.max(0, rtaNow))} available)">${suggVerb(c)} ${fmt2(r.now)}</button><button type="button" class="btn sm sugg amt-more" data-amtmenu="assign" data-cat="${esc(c)}" data-amt="${r.now}" title="Choose how much: all, 75%, 50% or 25%" aria-label="Choose how much">▾</button>`);
     if (nx) bits.push(`<span class="ipill">${r.now > 0.005 ? 'then ' : ''}${fmt2(nx.amount)} on ${shortDay(nx.date)}${r.later.length > 1 ? ' …' : ''}</span>`);
-    if (tn && tn.met && tn.opt > 0.005) bits.push(`<button type="button" class="btn sm sugg opt" data-opt="${esc(c)}" title="This week is already covered. This puts next week's money in early, from Ready to Assign (${fmt2(Math.max(0, row.rta))} available).">Optional: ${suggVerb(c).toLowerCase()} ${fmt2(tn.opt)} for next week</button><button type="button" class="btn sm sugg opt amt-more" data-amtmenu="assign" data-cat="${esc(c)}" data-amt="${tn.opt}" title="Choose how much: all, 75%, 50% or 25%" aria-label="Choose how much">▾</button>`);
+    if (tn && tn.met && tn.opt > 0.005) bits.push(`<button type="button" class="btn sm sugg opt" data-opt="${esc(c)}" title="This week is already covered. This puts next week's money in early, from Ready to Assign (${fmt2(Math.max(0, rtaNow))} available).">Optional: ${suggVerb(c).toLowerCase()} ${fmt2(tn.opt)} for next week</button><button type="button" class="btn sm sugg opt amt-more" data-amtmenu="assign" data-cat="${esc(c)}" data-amt="${tn.opt}" title="Choose how much: all, 75%, 50% or 25%" aria-label="Choose how much">▾</button>`);
     else if (tn && !(tn.met && r.now < 0.005 && !r.later.length)) bits.push(`<span class="ipill" title="${tn.build ? `Next week another ${fmt2(tn.amount)} goes in, on top of whatever is left.` : `Next week it only needs topping up to ${fmt2(tn.amount)}, whatever is left over.`}">${r.now > 0.005 ? 'then ' : ''}${tn.build ? '' : 'top up to '}${fmt2(tn.amount)} on ${shortDay(tn.date)}</span>`);
     if (wont > 0.005) bits.push(`<span class="ipill">${fmt2(wont)} won't fit</span>`); // (bills and essentials that are late or short are flagged on the row itself)
     for (const mv of r.moves) bits.push(`<button type="button" class="btn sm take" data-take="${esc(mv.from)}" data-to="${esc(c)}" data-amt="${mv.amount}">Take ${fmt2(mv.amount)} from ${esc(mv.from)}</button><button type="button" class="btn sm take amt-more" data-amtmenu="take" data-cat="${esc(c)}" data-from="${esc(mv.from)}" data-amt="${mv.amount}" title="Choose how much: all, 75%, 50% or 25%" aria-label="Choose how much">▾</button>`);
@@ -4930,7 +4941,7 @@ function renderBudgets() {
     + (emptyCats.length && !budFilter ? `<tr class="emptyrow"><td colspan="9"><button type="button" class="linkbtn" data-empty title="Categories with nothing assigned, spent or available, and no target or bill">${showEmpty ? `Hide the ${emptyCats.length} empty categories` : `Show ${emptyCats.length} empty ${emptyCats.length === 1 ? 'category' : 'categories'}`}</button></td></tr>` : '')
     + (P.hiddenCats.length && !budFilter ? `<tr class="emptyrow"><td colspan="9"><button type="button" class="linkbtn" data-hiddenlist title="Categories you've hidden. Open the list to show one again.">${P.hiddenCats.length} hidden ${P.hiddenCats.length === 1 ? 'category' : 'categories'}: manage</button></td></tr>` : '');
 
-  const cp = cardPot(row, m), rtaShow = cp ? round2(row.rta + cp.back) : row.rta; // a card paid over time: its unfunded debt is shown beside, not as an error
+  const cp = cardPot(row, m), rtaShow = rtaNow; // a card paid over time: its unfunded debt is shown beside, not as an error
   const st = rtaShow > 0.005 ? ['todo', '!', `${fmt2(rtaShow)} still needs a job. Assign it to categories below.`]
     : rtaShow < -0.005 ? ['over', '✕', `You've assigned ${fmt2(-rtaShow)} more than you have. Take some back from a category.`]
     : ['ok', '✓', 'Every dollar has a job.'];
@@ -4944,10 +4955,10 @@ function renderBudgets() {
   }
   // One card at the top: where Ready to Assign stands, any overspending, and the plan for the rest of the month. Each line has its button.
   const overLine = overs.length ? `<div class="callout over" data-jumpover style="cursor:pointer" title="Click to jump to the first overspent category. Anything not covered by the end of the month comes out of next month's money.">
-      <span class="ctext"><b>✕ ${overs.length} ${overs.length === 1 ? 'category is' : 'categories are'} overspent by ${fmt2(overBy)}.</b> ${row.rta > 0.005
-        ? `That money's already spent, so ${row.rta - overBy > 0.005 ? `only ${fmt2(row.rta - overBy)} of Ready to Assign is really free` : 'none of Ready to Assign is really free'}.`
+      <span class="ctext"><b>✕ ${overs.length} ${overs.length === 1 ? 'category is' : 'categories are'} overspent by ${fmt2(overBy)}.</b> ${rtaNow > 0.005
+        ? `That money's already spent, so ${rtaNow - overBy > 0.005 ? `only ${fmt2(rtaNow - overBy)} of Ready to Assign is really free` : 'none of Ready to Assign is really free'}.`
         : 'Press <b>Cover it</b> on the red rows to move money in from another category.'} <span class="muted">Anything not covered by the end of the month comes off next month's Ready to Assign.</span></span>
-      ${row.rta > 0.005 ? `<button class="btn sm primary" id="coverAll" data-auto="paid" title="Assigns each red category exactly what's been spent in it">Cover what's been spent (${fmt2(overBy)})</button>` : ''}</div>` : '';
+      ${rtaNow > 0.005 ? `<button class="btn sm primary" id="coverAll" data-auto="paid" title="Assigns each red category exactly what's been spent in it">Cover what's been spent (${fmt2(overBy)})</button>` : ''}</div>` : '';
   const copies = typedCopies(); // hand entries the bank lists on another account: counted twice
   // To do (side panel): one row per job, each with its button
   const earlyLine = early.n ? `<div class="callout" id="earlyLine"><span class="ctext"><b>${early.n} payment${early.n === 1 ? '' : 's'} from earlier in ${monthLabel(m)} (${fmt2(early.total)}) ${early.n === 1 ? "isn't" : "aren't"} in this budget yet</b>, because it starts on ${dateLabel(addDays(plan.cutoff, 1))}. <span class="muted">Ready to Assign stays the same. They just show up as paid, so you can see the whole month.</span></span><button class="btn sm primary" id="incEarlier">Fill them in as already paid</button></div>` : '';
@@ -4955,12 +4966,12 @@ function renderBudgets() {
   // Rows that need money now: one line to jump to them, and one button to assign them all (as far as Ready to Assign goes)
   const needRows = P.budgetCats.filter(c => { const f = flagOf(c); return f && f.amt > 0.005; });
   const needSum = round2(needRows.reduce((s, c) => s + flagOf(c).amt, 0));
-  const needLine = needRows.length ? `<div class="callout" data-jumpneed style="cursor:pointer" title="Click to jump to the first one (or press J)"><span class="ctext"><b>${needRows.length} ${needRows.length === 1 ? 'category needs' : 'categories need'} money (${fmt2(needSum)}).</b> <span class="muted">They're glowing red below.</span></span>${row.rta > 0.005 ? `<button class="btn sm primary" id="assignFlagged" title="Puts each one's amount in, most urgent first, as far as Ready to Assign goes. Undo works.">Assign ${fmt2(Math.min(needSum, row.rta))}</button>` : ''}</div>` : '';
+  const needLine = needRows.length ? `<div class="callout" data-jumpneed style="cursor:pointer" title="Click to jump to the first one (or press J)"><span class="ctext"><b>${needRows.length} ${needRows.length === 1 ? 'category needs' : 'categories need'} money (${fmt2(needSum)}).</b> <span class="muted">They're glowing red below.</span></span>${rtaNow > 0.005 ? `<button class="btn sm primary" id="assignFlagged" title="Puts each one's amount in, most urgent first, as far as Ready to Assign goes. Undo works.">Assign ${fmt2(Math.min(needSum, rtaNow))}</button>` : ''}</div>` : '';
   const todos = [overLine, overAsg, needLine, attnLineHTML(), copiesLineHTML(copies), payWaitHTML(m), earlyLine].filter(Boolean);
   const todoHTML = `<div class="card todo" id="budTodo"><h2>To do${todos.length ? ` <span class="badge">${todos.length}</span>` : ''}</h2>${todos.length ? todos.join('') : `<p class="todo-empty">✓ Nothing to fix${rtaShow > 0.005 ? `. Just give the ${fmt2(rtaShow)} a job.` : '. Every dollar has a job.'}</p>`}</div>`;
   // Auto-assign (one menu instead of ten buttons) and the ⋯ menu
-  const canFill = row.rta > 0.005;
-  const AUTO = [['Assign', [['paid', 'Already paid', "Covers anything that's been spent but wasn't budgeted for", true], ['targets', `Fund targets (${fmt2(Math.min(under, Math.max(0, row.rta)))})`, 'Tops up what your targets still need: bills first, then essentials, nice-to-haves and build-ups', canFill], ['bills', 'Bills only', 'Only the Bills priority, soonest due first', canFill], ['goals', 'Fund goals', 'Tops up your Savings goals, in your goal order', canFill], ['lastAssigned', 'Same as last month', "Copies last month's Assigned into empty categories", true], ['lastSpent', 'Spent last month', 'Assigns what you spent last month into empty categories', true], ['avgSpent', 'Average spent (3 months)', 'Assigns the 3-month average spent into empty categories', true]]],
+  const canFill = rtaNow > 0.005;
+  const AUTO = [['Assign', [['paid', 'Already paid', "Covers anything that's been spent but wasn't budgeted for", true], ['targets', `Fund targets (${fmt2(Math.min(under, Math.max(0, rtaNow)))})`, 'Tops up what your targets still need: bills first, then essentials, nice-to-haves and build-ups', canFill], ['bills', 'Bills only', 'Only the Bills priority, soonest due first', canFill], ['goals', 'Fund goals', 'Tops up your Savings goals, in your goal order', canFill], ['lastAssigned', 'Same as last month', "Copies last month's Assigned into empty categories", true], ['lastSpent', 'Spent last month', 'Assigns what you spent last month into empty categories', true], ['avgSpent', 'Average spent (3 months)', 'Assigns the 3-month average spent into empty categories', true]]],
     ['Unassign', [['unused', 'Take back unused', 'Categories with no target or bills: unspent money goes back to Ready to Assign', true], ['trim', 'Trim to targets', 'Categories holding more than their target needs: the extra goes back to Ready to Assign', true], ['reset', 'Unassign all', 'Clears everything assigned this month', true, 'danger']]]];
   const autoMenu = `<details class="dd" id="autoDd"><summary class="btn" title="Fill only uses what's in Ready to Assign. 'Same as / Spent / Average' only fill empty categories. Unassign sends unspent money back to Ready to Assign. Undo works on all of these.">Auto-assign <span aria-hidden="true">▾</span></summary><div class="menu" role="menu">${AUTO.map(([h, items]) => `<div class="mhead">${h}</div>` + items.map(([k, l, tip, on, cls]) => `<button type="button" role="menuitem" data-auto="${k}"${cls ? ` class="${cls}"` : ''}${on ? '' : ' disabled'}><span>${l}</span><small>${tip}</small></button>`).join('')).join('')}</div></details>`;
   const moreMenu = `<details class="dd right" id="moreDd"><summary class="btn" aria-label="More budget actions" title="More">⋯</summary><div class="menu" role="menu"><button type="button" role="menuitem" id="rtaRec"><span>Reconcile</span><small>Check the app's balance against your bank's</small></button><button type="button" role="menuitem" id="newCatBtn"><span>+ New category</span></button><button type="button" role="menuitem" id="catsBtn"><span>Edit categories…</span><small>Rename, move, hide or delete them</small></button><button type="button" role="menuitem" id="rtaDetail" title="Show or hide the extra columns (progress, to go, plan, when)"><span>${budgetLite() ? 'More detail' : 'Less detail'}</span><small>${budgetLite() ? 'Extra columns: progress, to go, plan, when (wide screens)' : 'Back to one line under each name'}</small></button></div></details>`;
@@ -4977,7 +4988,7 @@ function renderBudgets() {
       <div class="card rta ${st[0]} tone-${tone}">
         <div class="stat main"><div class="slabel">Ready to Assign · ${monthLabel(m)}${infoBtn("Money you have that has not been given a job yet. Aim for $0: give every dollar to a bill, a spending category or a goal.")}</div><div class="amt">${fmt2(rtaShow)}</div>
           <div class="statpills"><span class="pillst">${st[1]} ${rtaShow > 0.005 ? 'Still needs a job' : rtaShow < -0.005 ? 'Assigned too much' : st[2]}</span>${cp && cp.unfunded > 0.005 ? `<span class="pillst neutral" style="color:var(--warn)" title="You've spent more on the card than you've set money aside for. Fund it over time; it isn't an error."><span>Card debt not yet funded</span><span>${fmt2(cp.unfunded)}</span></span>` : ''}${(() => { const pp = paydayPlan(m, row); return pp ? `<span class="pillst neutral" title="Next money in: ${dayLabel(pp.next.date)}"><span>Next pay</span><span>${pp.days <= 1 ? 'tomorrow' : 'in ' + pp.days + ' days'}</span></span>` : ''; })()}${under > 0.005 ? `<span class="pillst neutral"><span>Targets need</span><span>${fmt2(under)}</span></span>` : ''}</div></div>
-        <div class="rta-actions">${FP && row.rta > 0.005 ? `<button class="btn primary" id="rtaAuto" title="Bills first, then essentials, then what's left over. You can untick or change anything before it is assigned.">Assign my pay</button>` : ''}<button class="btn" id="rtaMove">Move money</button>${autoMenu}${moreMenu}</div>
+        <div class="rta-actions">${FP && rtaNow > 0.005 ? `<button class="btn primary" id="rtaAuto" title="Bills first, then essentials, then what's left over. You can untick or change anything before it is assigned.">Assign my pay</button>` : ''}<button class="btn" id="rtaMove">Move money</button>${autoMenu}${moreMenu}</div>
         ${planSumHTML(FP)}
         ${bankBalHTML()}
         ${cardLineHTML()}
@@ -4997,7 +5008,7 @@ function renderBudgets() {
 
   $('#availSort').onclick = () => { planSort = planSort === 0 ? 1 : planSort === 1 ? -1 : 0; renderBudgets(); }; // biggest first, then smallest first, then back to groups
   const on = (s, f) => { const b = el.querySelector(s); if (b) b.onclick = f; }; // (with a category open, the side panel shows it instead of these)
-  on('#rtaMove', () => openMove(m, P, {from: '__RTA', to: selCat || '', amt: row.rta > 0 ? row.rta : ''}));
+  on('#rtaMove', () => openMove(m, P, {from: '__RTA', to: selCat || '', amt: rtaNow > 0 ? rtaNow : ''}));
   on('#rtaRec', () => openReconcile());
   on('#newCatBtn', () => openNewCat({group: 'Savings goals'}));
   on('#catsBtn', () => openCats());
@@ -5040,7 +5051,7 @@ function renderBudgets() {
   if (jn) jn.addEventListener('click', e => { if (!e.target.closest('button')) jumpToNeed(); });
   const af = el.querySelector('#assignFlagged');
   if (af) af.onclick = () => {
-    let left = row.rta, given = 0, n = 0;
+    let left = rtaNow, given = 0, n = 0;
     const order = needRows.slice().sort((a, b) => (flagOf(a).cls === 'bad' ? 0 : 1) - (flagOf(b).cls === 'bad' ? 0 : 1)); // red (due soon) first
     for (const c of order) {
       const a = round2(Math.min(flagOf(c).amt, left)); if (a < 0.005) continue;
@@ -5074,7 +5085,7 @@ function renderBudgets() {
     const tk = e.target.closest('[data-take]');
     if (tk) { takeFrom(m, tk.dataset.take, tk.dataset.to, +tk.dataset.amt); renderBudgets(); return; }
     const cov = e.target.closest('[data-cover]');
-    if (cov) { const c = cov.dataset.cover, need = -row.available[c]; openMove(m, P, {from: bestSource(P, row, need, c), to: c, amt: need}); return; }
+    if (cov) { const c = cov.dataset.cover, need = -row.available[c]; openMove(m, P, {from: bestSource(P, m, need, c), to: c, amt: need}); return; }
     const add = e.target.closest('[data-addcat]');
     if (add) { openNewCat({group: add.dataset.addcat}); return; }
     const fd = e.target.closest('tr.grp[data-fold]'); // a group heading: fold or unfold it (remembered on this device)
@@ -5124,7 +5135,7 @@ function paydayPlan(m, row) {
 function paydayHTML(m, row) {
   const p = paydayPlan(m, row);
   if (!p) return '';
-  const can = round2(Math.min(p.short, Math.max(0, row.rta)));
+  const rta = Math.max(0, rtaShown(row, m)), can = round2(Math.min(p.short, rta));
   return `<div class="card" id="payCard"><h2>Until payday</h2>
     <p style="margin-top:0">Next money in: <b>${fmt2(p.nextIn.reduce((s, e) => s + e.amount, 0))}</b> on <b>${dayLabel(p.next.date)}</b> (${esc(nameList(p.nextIn.map(e => e.name)))}), in ${p.days} day${p.days === 1 ? '' : 's'}.</p>
     ${p.items.length ? `<div class="muted" style="font-size:12px;margin-bottom:2px">Bills due before then</div>
@@ -5132,7 +5143,7 @@ function paydayHTML(m, row) {
         <span>${fmt2(-x.amount)} ${x.outside ? '<span class="pos">· ✓ paid from outside</span>' : x.short == null ? '<span class="muted">· no category</span>' : x.short > 0.005 ? `<span style="color:var(--warn)">· ${fmt2(x.short)} short</span>` : '<span class="pos">· ✓ covered</span>'}</span></div>`).join('')}`
       : '<p class="muted" style="margin:0">No bills due before then.</p>'}
     ${p.short > 0.005 ? `<div class="btnlist" style="margin-top:8px"><button type="button" class="btn sm primary" id="payAssign" ${can > 0.005 ? '' : 'disabled'}>Assign for these bills (${fmt2(can)})</button></div>
-      ${can < p.short - 0.005 ? `<p style="font-size:13px;margin:6px 0 0"><span style="color:var(--warn)">!</span> Ready to Assign has ${fmt2(Math.max(0, row.rta))}, so ${fmt2(p.short - can)} of these bills can't be covered yet. Move money from another category, or wait for the next money in.</p>` : ''}` : ''}
+      ${can < p.short - 0.005 ? `<p style="font-size:13px;margin:6px 0 0"><span style="color:var(--warn)">!</span> Ready to Assign has ${fmt2(rta)}, so ${fmt2(p.short - can)} of these bills can't be covered yet. Move money from another category, or wait for the next money in.</p>` : ''}` : ''}
     <p class="muted" style="font-size:13px;margin:8px 0 0">Everyday spending (groceries, fuel and so on) usually comes to about <b>${fmt(p.everyday)}</b> over ${p.days} days, so leave room for that.${p.after ? ` After ${dayLabel(p.next.date)}, the next money in is ${dayLabel(p.after.date)}.` : ''}</p>
   </div>`;
 }
@@ -5140,7 +5151,7 @@ function paydayHTML(m, row) {
 function assignPayday(m, row) {
   const p = paydayPlan(m, row);
   if (!p) return;
-  let rta = Math.max(0, row.rta), total = 0;
+  let rta = Math.max(0, rtaShown(row, m)), total = 0;
   const add = {};
   for (const x of p.items) if (x.short > 0.005 && rta > 0.005) { const v = round2(Math.min(x.short, rta)); add[x.cat] = round2((add[x.cat] || 0) + v); rta = round2(rta - v); total = round2(total + v); }
   for (const [c, v] of Object.entries(add)) setAssigned(m, c, round2((row.assigned[c] || 0) + v));
@@ -5148,12 +5159,12 @@ function assignPayday(m, row) {
 }
 // The Targets card (Budget tab, when no category is open): what your targets need this month, and suggestions
 function targetsCardHTML(m, P, row, under) {
-  const set = P.budgetCats.filter(c => plan.targets[c]), need = round2(set.reduce((s, c) => { const t = targetInfo(c, m, row); return s + (t ? t.need : 0); }, 0));
+  const rta = rtaShown(row, m), set = P.budgetCats.filter(c => plan.targets[c]), need = round2(set.reduce((s, c) => { const t = targetInfo(c, m, row); return s + (t ? t.need : 0); }, 0));
   const sug = P.budgetCats.filter(c => !plan.targets[c]).map(c => [c, suggestTarget(c, m, P)]).filter(([, s]) => s);
   return `<div class="card" id="tgCard"><h2>Targets</h2>
     ${set.length ? `<p style="margin-top:0">${set.length} ${set.length === 1 ? 'category has a target' : 'categories have targets'}. They need <b>${fmt2(need)}</b> in ${monthLabel(m)}${under > 0.005 ? `, and <b>${fmt2(under)}</b> of that isn't assigned yet.` : ': all assigned ✓'}</p>
-      ${under > 0.005 ? (row.rta > 0.005 ? `<div class="btnlist" style="margin-bottom:8px"><button class="btn sm primary" data-auto="targets">${row.rta >= under - 0.005 ? `Fund all targets (${fmt2(under)})` : `Fund what you can (${fmt2(row.rta)})`}</button></div>` : '')
-        + (row.rta < under - 0.005 ? `<p class="muted" style="font-size:13px;margin:0 0 8px">Ready to Assign has ${fmt2(Math.max(0, row.rta))}, so ${fmt2(under - Math.max(0, row.rta))} waits for your next pay. Bills get funded first, then essentials, then nice-to-haves (see Priorities).</p>` : '') : ''}`
+      ${under > 0.005 ? (rta > 0.005 ? `<div class="btnlist" style="margin-bottom:8px"><button class="btn sm primary" data-auto="targets">${rta >= under - 0.005 ? `Fund all targets (${fmt2(under)})` : `Fund what you can (${fmt2(rta)})`}</button></div>` : '')
+        + (rta < under - 0.005 ? `<p class="muted" style="font-size:13px;margin:0 0 8px">Ready to Assign has ${fmt2(Math.max(0, rta))}, so ${fmt2(under - Math.max(0, rta))} waits for your next pay. Bills get funded first, then essentials, then nice-to-haves (see Priorities).</p>` : '') : ''}`
     : `<p class="muted" style="margin-top:0">A target says how much a category needs each month, so you know what to assign. Click a category's name to set one, or use a suggestion below.</p>`}
     ${sug.length ? `<div><div style="font-size:12px;font-weight:600;color:var(--text-secondary);margin:4px 0">${sug.length} suggested target${sug.length === 1 ? '' : 's'}, from your bills and spending</div>
       ${sug.map(([c, s]) => `<div class="bill"><div class="row" style="justify-content:space-between;gap:8px"><span><b>${esc(c)}</b> · ${esc(targetText(s.t, m))}</span><button type="button" class="btn sm" data-tguse="${esc(c)}">Use</button></div>
@@ -5245,7 +5256,7 @@ function summaryHTML(m, P, row, under) {
     ${row.overLast < -0.005 ? kv('Overspent last month', fmt2(row.overLast)) : ''}
     ${kv('Assigned this month', fmt2(-row.assignedTotal))}
     ${row.future > 0.005 ? kv('Assigned in future months', fmt2(-row.future)) : ''}
-    ${kv('Ready to Assign', fmt2(row.rta))}
+    ${kv('Ready to Assign', fmt2(rtaShown(row, m)))}
   </div>
   ${targetsCardHTML(m, P, row, under)}
   ${targetSettingsHTML(m, P)}
@@ -5572,7 +5583,7 @@ function budgetMonth() { let m = selectedMonth(); if (!isMonth(m) || !isMonth(pl
 function budgetRow(m) { try { const P = computePlan(m); return P && P.by[m] ? {P, row: P.by[m]} : null; } catch (e) { return null; } }
 function budgetSnap(t = null) {
   const m = budgetMonth(), r = budgetRow(m), k = t ? normPayee(t) : '';
-  return {s: r ? {m, avail: {...r.row.available}, rta: r.row.rta} : null, t, cat: t ? t.cat : '', amount: t ? t.amount : 0,
+  return {s: r ? {m, avail: {...r.row.available}, rta: rtaShown(r.row, m)} : null, t, cat: t ? t.cat : '', amount: t ? t.amount : 0,
     mates: t ? txns.filter(x => x !== t && !x.split && normPayee(x) === k).map(x => [x, x.cat]) : []}; // the payee's others, to see which moved
 }
 const monYr = d => new Date(d.slice(0, 7) + '-01T00:00:00').toLocaleDateString('en-NZ', {month: 'short', year: 'numeric'});
@@ -5583,7 +5594,7 @@ function budgetEffect(b) {
   if (t && t.cat !== b.cat) out.push(`${payeeName(t)} → ${t.cat}${moved.length ? `, and ${moved.length} more from this payee (${monSpan(moved.map(x => x.date))})` : ''}.`);
   const s0 = b.s, r = s0 && budgetRow(s0.m);
   if (!s0 || !r) return out.join(' ');
-  const s1 = {avail: r.row.available, rta: r.row.rta};
+  const s1 = {avail: r.row.available, rta: rtaShown(r.row, s0.m)};
   const cats = [...new Set([...Object.keys(s0.avail), ...Object.keys(s1.avail)])].map(c => [c, (s1.avail[c] || 0) - (s0.avail[c] || 0)])
     .filter(([, d]) => Math.abs(d) >= 0.005).sort((x, y) => Math.abs(y[1]) - Math.abs(x[1]));
   const now = cats.slice(0, 3).map(([c]) => { const v = s1.avail[c] || 0; return `${c} now ${v < -0.005 ? fmt2(-v) + ' overspent' : fmt2(v) + ' left'}`; });
@@ -6100,14 +6111,14 @@ function drawCatOverview() {
   if (!lines.length) lines.push(['good', '✓ Nothing needed right now']);
   const rowEl = [...document.querySelectorAll('tr.cat')].find(t => t.dataset.cat === c); // the chips hidden on the row (status, due dates, plan) are listed here instead
   const facts = rowEl ? [...rowEl.querySelectorAll('.cmeta .pills .ipill')].map(e => e.textContent.trim()).filter(Boolean) : [];
-  const rta = Math.max(0, row.rta || 0); // never offer more than Ready to Assign holds
+  const rta = Math.max(0, rtaShown(row, m) || 0); // never offer more than Ready to Assign holds
   const amts = need > 0.005 && rta > 0.005 ? [['All', 1], ['75%', .75], ['50%', .5], ['25%', .25]].map(([l, p]) => [l, round2(Math.min(need * p, rta))]).filter(a => a[1] > 0.005).filter((a, i, arr) => arr.findIndex(b => b[1] === a[1]) === i) : [];
   const noRta = need > 0.005 && rta <= 0.005;
   $('#coTitle').textContent = c;
   $('#coBody').innerHTML = `<div class="co-av"><b>${fmt2(av)}</b><span class="muted">available · ${fmt2(row.assigned[c] || 0)} assigned${Math.abs(row.carry[c] || 0) > 0.005 ? ` · ${fmt2(row.carry[c])} left over from last month` : ''} · ${fmt2(spent)} spent in ${monthLabel(m)}</span></div>
     <ul class="co-lines">${lines.map(([k, t]) => `<li class="${k}">${t}</li>`).join('')}</ul>
     ${noRta && !(r && r.moves.length) ? `<p class="muted" style="font-size:12px;margin:10px 0 0">You have no unassigned money left (Ready to Assign is $0.00). To fix this now, use <b>Move money</b> to borrow from another category.</p>` : ''}
-    ${amts.length || (r && r.moves.length) ? `<div class="co-sec">Add to Assigned</div><div class="btnlist">${amts.map(([l, a]) => `<button type="button" class="btn sm" data-coamt="${a}">${l} ${fmt2(a)}</button>`).join('')}${r.moves.map(mv => `<button type="button" class="btn sm take" data-cotake="${esc(mv.from)}" data-amt="${mv.amount}">Take ${fmt2(mv.amount)} from ${esc(mv.from)}</button>`).join('')}</div>${amts.length ? `<p class="muted" style="font-size:12px;margin:6px 0 0">From Ready to Assign (${fmt2(Math.max(0, row.rta))} available).</p>` : ''}` : ''}
+    ${amts.length || (r && r.moves.length) ? `<div class="co-sec">Add to Assigned</div><div class="btnlist">${amts.map(([l, a]) => `<button type="button" class="btn sm" data-coamt="${a}">${l} ${fmt2(a)}</button>`).join('')}${r.moves.map(mv => `<button type="button" class="btn sm take" data-cotake="${esc(mv.from)}" data-amt="${mv.amount}">Take ${fmt2(mv.amount)} from ${esc(mv.from)}</button>`).join('')}</div>${amts.length ? `<p class="muted" style="font-size:12px;margin:6px 0 0">From Ready to Assign (${fmt2(rta)} available).</p>` : ''}` : ''}
     <div class="co-sec">More</div>
     <div class="btnlist"><button type="button" class="btn sm" data-coact="tx">Transactions</button><button type="button" class="btn sm" data-coact="add">Add a transaction</button><button type="button" class="btn sm" data-coact="move">Move money</button>${Math.abs(row.assigned[c] || 0) > 0.005 ? `<button type="button" class="btn sm danger" data-counassign="1" title="Set Assigned to $0. The money goes back to Ready to Assign.">Unassign all (${fmt2(row.assigned[c])})</button>` : ''}<button type="button" class="btn sm" data-coact="settings">Settings</button></div>`;
 }
@@ -6140,14 +6151,14 @@ function buildReviewIssues(m, P = computePlan(m), FP = fundingPlan(m, P)) {
   const fromRta = (c, amt) => ({label: `Assign ${fmt2(amt)} from Ready to Assign`, run: () => { const g = shownRta(amt); if (g) { setAssigned(m, c, round2(asg(c) + g)); toast(`Added ${fmt2(g)} to ${c}`); } }});
   const takeAct = (from, to, amt) => ({label: `Take ${fmt2(amt)} from ${from}`, run: () => takeFrom(m, from, to, amt)});
   if (rta < -0.005) { // gave out more than there is: take it back from the categories with the most spare, nice-to-haves first
-    const need = -rta, acts = P.budgetCats.filter(c => asg(c) > 0.005 && (row.available[c] || 0) > 0.005).sort((a, b) => priorityOf(b) - priorityOf(a) || row.available[b] - row.available[a]).slice(0, 3)
-      .map(c => { const v = round2(Math.min(need, asg(c), row.available[c])); return {label: `Take back ${fmt2(v)} from ${c}`, run: () => { setAssigned(m, c, round2(asg(c) - v)); toast(`Took ${fmt2(v)} back from ${c}`); }}; });
+    const need = -rta, acts = P.budgetCats.filter(c => (row.available[c] || 0) > 0.005).sort((a, b) => priorityOf(b) - priorityOf(a) || row.available[b] - row.available[a]).slice(0, 3)
+      .map(c => { const v = round2(Math.min(need, row.available[c])); return {label: `Take back ${fmt2(v)} from ${c}`, run: () => { setAssigned(m, c, round2(asg(c) - v)); toast(`Took ${fmt2(v)} back from ${c}`); }}; });
     out.push({key: 'rta-over', c: '', title: 'Ready to Assign is below $0', text: `You've given out ${fmt2(need)} more than you have. Take some back, or it comes out of your next pay.`, acts});
   }
   for (const c of P.budgetCats) if ((row.available[c] || 0) < -0.005) { // overspent
-    const need = round2(-row.available[c]), src = bestSource(P, row, need, c), acts = [];
+    const need = round2(-row.available[c]), src = bestSource(P, m, need, c), acts = [];
     if (rta > 0.005) acts.push(fromRta(c, Math.min(need, rta)));
-    if (src !== '__RTA' && asg(src) > 0.005) acts.push(takeAct(src, c, round2(Math.min(need, asg(src), row.available[src]))));
+    if (src !== '__RTA' && (row.available[src] || 0) > 0.005) acts.push(takeAct(src, c, round2(Math.min(need, row.available[src]))));
     out.push({key: 'over:' + c, c, title: 'Overspent', text: `${esc(c)} is ${fmt2(need)} over. Anything not covered by the end of the month comes off next month's money.`, acts});
   }
   if (FP) {
@@ -6159,13 +6170,13 @@ function buildReviewIssues(m, P = computePlan(m), FP = fundingPlan(m, P)) {
       const ls = r.late.filter(l => l.x.tier <= 2), lsum = round2(ls.reduce((s, l) => s + l.amount, 0));
       const acts = [];
       if (r.now > 0.005 && rta > 0.005) acts.push(fromRta(c, Math.min(r.now, rta)));
-      for (const mv of r.moves) if (asg(mv.from) > 0.005) acts.push(takeAct(mv.from, c, round2(Math.min(mv.amount, asg(mv.from)))));
+      for (const mv of r.moves) if ((row.available[mv.from] || 0) > 0.005) acts.push(takeAct(mv.from, c, round2(Math.min(mv.amount, row.available[mv.from]))));
       if (lsum > 0.005) { // due before the money arrives: it has to be dealt with, so offer every way: other categories' money, then the Move money box
         const have = new Set(acts.map(a => a.label)), seen = new Set(r.moves.map(mv => mv.from));
-        for (const d of P.budgetCats.filter(x => x !== c && !seen.has(x) && asg(x) > 0.005 && (row.available[x] || 0) > 0.005).sort((a, b) => priorityOf(b) - priorityOf(a) || row.available[b] - row.available[a]).slice(0, 4)) {
-          const v = round2(Math.min(lsum, asg(d), row.available[d])), a = takeAct(d, c, v); if (!have.has(a.label)) acts.push(a);
+        for (const d of P.budgetCats.filter(x => x !== c && !seen.has(x) && (row.available[x] || 0) > 0.005).sort((a, b) => priorityOf(b) - priorityOf(a) || row.available[b] - row.available[a]).slice(0, 4)) {
+          const v = round2(Math.min(lsum, row.available[d])), a = takeAct(d, c, v); if (!have.has(a.label)) acts.push(a);
         }
-        acts.push({label: 'Move money from somewhere else…', open: () => { const P2 = computePlan(m); openMove(m, P2, {from: bestSource(P2, P2.by[m], lsum, c), to: c, amt: lsum}); }});
+        acts.push({label: 'Move money from somewhere else…', open: () => { const P2 = computePlan(m); openMove(m, P2, {from: bestSource(P2, m, lsum, c), to: c, amt: lsum}); }});
       }
       if (lsum > 0.005) late.push({key: 'late:' + c, c, title: 'A bill or essential may not be covered in time', text: ls.map(l => planLate(l) + '.').join('<br>'), acts});
       else if (r.now > 0.005 && !paidByPay(FP, c)) now.push({key: 'now:' + c, c, title: 'Needs money now', text: `The plan puts ${fmt2(r.now)} into ${esc(c)} now.`, acts});
@@ -6699,9 +6710,9 @@ const dayLabel = d => { const [y, mo, da] = d.split('-').map(Number); return new
 // Can each bill be paid on its day? Soonest first: from what's in its category, then from Ready to Assign, then from money
 // due in by then. Pay that lands on the bill's own day counts (money for bills is moved by hand once pay is in).
 // items: [{date, amount (positive), cat, outside}] in date order. ins: [{date, amount}] money expected in.
-function billCover(items, row, ins) {
-  const left = {...row.available}, incoming = ins.slice().sort((a, b) => a.date < b.date ? -1 : a.date > b.date ? 1 : 0);
-  let rta = Math.max(0, row.rta), paid = 0, k = 0, lastPay = null, debt = Math.max(0, round2(-row.rta)); // over-assigned: the next pay first goes to making that good
+function billCover(items, row, ins, m) { // m: the month of row (for Ready to Assign as shown)
+  const left = {...row.available}, incoming = ins.slice().sort((a, b) => a.date < b.date ? -1 : a.date > b.date ? 1 : 0), shown = rtaShown(row, m);
+  let rta = Math.max(0, shown), paid = 0, k = 0, lastPay = null, debt = Math.max(0, round2(-shown)); // over-assigned: the next pay first goes to making that good
   return items.map(x => {
     while (k < incoming.length && incoming[k].date <= x.date) { const v = Math.min(debt, incoming[k].amount); debt = round2(debt - v); paid += incoming[k].amount - v; lastPay = incoming[k].date; k++; }
     if (x.outside) return {state: 'outside'};
@@ -6732,7 +6743,7 @@ function billsHTML(m, row, days = 30) {
   const cover = row && m === thisMonth(); // only check against this month's money when looking at this month
   // every due date in the 30 days counts (a weekly bill is four payments, not one); each bill shows the state of its first one
   const dueItems = bills.flatMap((b, i) => [b.next, ...(b.rhythm === 'once' ? [] : billDates(b, addDays(b.next, 1), end))].map(d => ({date: d, amount: billAmtOn(b, d), cat: b.cat, outside: b.outside, i}))).sort((a, b) => a.date < b.date ? -1 : a.date > b.date ? 1 : a.i - b.i);
-  const coverAll = cover ? billCover(dueItems, row, moneyIn(today)) : [], covers = [];
+  const coverAll = cover ? billCover(dueItems, row, moneyIn(today), m) : [], covers = [];
   if (cover) dueItems.forEach((x, j) => { if (!(x.i in covers)) covers[x.i] = coverAll[j]; });
   const when = d => { const n = daysBetween(today, d); return n < 0 ? `${-n} day${n === -1 ? '' : 's'} ${d > dEnd ? 'ago (not loaded yet)' : 'late'}` : n === 0 ? 'today' : n === 1 ? 'tomorrow' : `in ${n} days`; };
   const items = bills.map((b, i) => {
@@ -8814,7 +8825,13 @@ function placeNav() {
 }
 if (typeof matchMedia === 'function') { matchMedia('(max-width: 700px)').addEventListener('change', placeNav); placeNav(); }
 // Move money dialog: Assigned goes down in "From" and up in "To" (Ready to Assign isn't a category)
-$('#mvFrom').addEventListener('change', () => moveLimit(true));
+// From and To can't be the same: when they match, the other box switches to Ready to Assign (or, if you picked Ready to Assign, to the first category)
+function mvFix(changed, other) {
+  if (changed.value !== other.value) return;
+  other.value = changed.value !== '__RTA' ? '__RTA' : ([...other.options].find(o => o.value !== '__RTA') || {}).value || '';
+}
+$('#mvFrom').addEventListener('change', () => { mvFix($('#mvFrom'), $('#mvTo')); moveLimit(true); });
+$('#mvTo').addEventListener('change', () => { mvFix($('#mvTo'), $('#mvFrom')); moveLimit(true); });
 $('#mvAmt').addEventListener('change', () => moveLimit(true));
 $('#moveDlg').addEventListener('close', () => {
   const d = $('#moveDlg'), m = d.dataset.month;
