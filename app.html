@@ -1346,7 +1346,9 @@ for (const a of accounts) if (a.carry && !a.carrySince) a.carrySince = todayStr(
 let budgets = store.get('budgets', {});       // category -> monthly amount
 const emptyPlan = () => ({start: null, cutoff: null, opening: 0, assigned: {}, targets: {}, custom: [], removed: [], merged: {}, adjust: [], lastRec: null, priority: {}, hidden: []});
 let plan = Object.assign(emptyPlan(), store.get('plan', {})); // zero-based budget: start month, opening balance, assigned money, targets, your own categories
-const savePlan = () => store.set('plan', plan);
+// Save-up targets remember the month they were set, so "on track" counts from then. True if any were stamped
+const stampTargets = () => { let n = 0; for (const t of Object.values(plan.targets || {})) if (t && t.type === 'byDate' && !isMonth(t.since)) { t.since = thisMonth(); n++; } return n > 0; };
+const savePlan = () => { stampTargets(); store.set('plan', plan); };
 // Bring data from earlier versions of this app up to date
 function migratePlan() {
   // Budgets that started on the 1st of a month: the starting balance was as at the day before
@@ -1359,6 +1361,7 @@ function migratePlan() {
     for (const [c, v] of Object.entries(budgets)) if (!plan.targets[c]) plan.targets[c] = {type: 'monthly', amount: v};
     budgets = {}; store.set('budgets', budgets); savePlan();
   }
+  if (stampTargets()) savePlan(); // save-up targets from before they remembered when they were set: count from now
 }
 migratePlan();
 
@@ -3725,7 +3728,18 @@ function targetInfoRaw(c, m, row) {
   const monthsLeft = Math.max(1, monthDiff(m, due) + 1);
   const need = Math.ceil(Math.max(0, t.amount - carry) / monthsLeft * 100 - 1e-9) / 100;
   const rep = t.every > 0 ? (t.every === 1 ? ', every month' : t.every === 12 ? ', every year' : `, every ${t.every} months`) : '';
-  return {label: `${fmt(t.amount)} by ${monthLabel(due)}${rep}${overdue ? ' (overdue)' : ''}`, need, under: Math.max(0, round2(need - asg)), progress: Math.min(1, Math.max(0, (carry + asg) / t.amount))};
+  // On track? The same amount every month from when you set it (or, once it has repeated, from just after the last due month)
+  // would have put this much in by the start of this month. Behind or ahead of that is why "need" is more or less than that steady amount
+  let track = null, start = t.since;
+  if (!overdue && isMonth(start) && start <= m) {
+    const cs = t.every > 0 ? addMonths(due, 1 - t.every) : '';
+    if (cs > start && cs <= m) start = cs;
+    const n = monthDiff(start, due) + 1, should = round2(t.amount * monthDiff(start, m) / n);
+    const pace = Math.ceil(t.amount / n * 100 - 1e-9) / 100; // judged on what it asks, so cents lost to rounding don't count as behind
+    const drift = monthDiff(start, m) * 0.01 + 0.005; // paying the rounded-up amount each month gains up to a cent a month: not really "ahead"
+    track = {saved: round2(carry + asg), left: monthsLeft, pace, gap: Math.abs(round2(should - carry)), state: need > pace + 0.005 ? 'behind' : need < pace - 0.005 && carry - should > drift ? 'ahead' : 'ok'};
+  }
+  return {label: `${fmt(t.amount)} by ${monthLabel(due)}${rep}${overdue ? ' (overdue)' : ''}`, need, under: Math.max(0, round2(need - asg)), progress: Math.min(1, Math.max(0, (carry + asg) / t.amount)), track};
 }
 // "Follow my bills": what this category's bills (Bills tab) need this month. Monthly (or more often) bills count at their
 // monthly cost. Bigger, less frequent bills, and one-off bills (like the real ones from your email), are saved up for by
@@ -3800,6 +3814,15 @@ const sameTarget = (a, b) => !!a && !!b && a.type === b.type && Math.abs((a.amou
 // How a target reads, before it's saved
 const targetText = (t, m) => t.type === 'monthly' ? `${fmt2(t.amount)} every month` : t.type === 'weekly' ? `${fmt2(t.amount)} a week` : t.type === 'topup' ? `Top up to ${fmt2(t.amount)}`
   : t.type === 'bills' ? 'Follow my bills' : `${fmt2(t.amount)} by ${monthLabel(t.month || m)}${t.every ? (t.every === 1 ? ', every month' : t.every === 12 ? ', every year' : `, every ${t.every} months`) : ''}`;
+
+// A save-up target's "on track?" in words (Target box, and the badge's tip in the budget list)
+function trackLine(x, amount) {
+  const k = x && x.track; if (!k) return '';
+  const head = `Saved ${fmt2(k.saved)} of ${fmt2(amount)} · ${k.left === 1 ? 'this is the last month' : `${k.left} months left, counting this one`}. `;
+  if (k.state === 'behind') return head + `This month started ${fmt2(k.gap)} behind the steady ${fmt2(k.pace)} a month, so it asks ${fmt2(x.need)} a month to catch up.`;
+  if (k.state === 'ahead') return head + `${fmt2(k.gap)} ahead of the steady ${fmt2(k.pace)} a month, so it only asks ${fmt2(x.need)} a month. ✓`;
+  return head + `On track at ${fmt2(k.pace)} a month. ✓`;
+}
 
 // YNAB's "Age of Money": on average, how many days old were the dollars used by your last 10 payments?
 function ageOfMoney(until) {
@@ -4778,6 +4801,10 @@ function renderBudgets() {
     return null;
   };
   const paceBadge = c => { const p = paceOf(c); return p ? ` <span class="tbadge pace-${p.cls}" title="${esc(p.tip)}">${p.text}</span>` : ''; };
+  // Save-up targets: on track, behind or ahead of the same amount every month since you set it
+  const trackBadge = c => { const x = ti[c], k = x && x.track; if (!k || row.available[c] < -0.005) return '';
+    const text = k.state === 'behind' ? `${fmt2(k.gap)} behind` : k.state === 'ahead' ? `${fmt2(k.gap)} ahead` : 'on track';
+    return ` <span class="tbadge${k.state === 'behind' ? ' pace-fast' : ''}" title="${esc(trackLine(x, plan.targets[c].amount))}">${text}</span>`; };
   const dueWrap = (c, n, html) => { const d = dueOf(c, n); return d ? `<span class="${d.cls}" title="${esc(d.tip)}">${html}</span>` : html; };
   // Bill categories (this month): what's been paid, what's set aside for the rest, and what your pay will cover
   const segOf = (c, t) => {
@@ -4922,7 +4949,7 @@ function renderBudgets() {
     else if (av > 0.005) pill = 'has';
     const fl = flagOf(c);
     return `<tr class="cat${selCat === c ? ' sel' : ''}${fl ? ' flag-' + fl.cls : av < -0.005 ? ' flag-bad' : ''}" data-cat="${esc(c)}">
-      <td><div class="catcell"><div class="catl"><button type="button" class="catname" data-catpick="${esc(c)}" title="Open an overview of this category">${dotOf(c, t)}<span>${esc(c)}</span></button>${isHidden(c) ? ' <span class="tbadge" title="You hid this category, but something happened in it this month, so it\'s showing. It will hide itself again next month if nothing else happens.">hidden</span>' : ''}${FAMILY && t && t.outside ? `${ofInfo() ? ` <span class="muted offnow" title="What's left to draw in the offset today">Offset: <b>${fmt2(ofInfo().now)}</b> available</span>` : ''} <button type="button" class="btn sm" data-offavail title="Type what your bank says is available to draw in the offset now">Update offset</button>` : ''}${paceBadge(c)}${metaOf(c, t)}</div>${spendStripHTML(c, m)}</div></td>${colsOf(c, t)}
+      <td><div class="catcell"><div class="catl"><button type="button" class="catname" data-catpick="${esc(c)}" title="Open an overview of this category">${dotOf(c, t)}<span>${esc(c)}</span></button>${isHidden(c) ? ' <span class="tbadge" title="You hid this category, but something happened in it this month, so it\'s showing. It will hide itself again next month if nothing else happens.">hidden</span>' : ''}${FAMILY && t && t.outside ? `${ofInfo() ? ` <span class="muted offnow" title="What's left to draw in the offset today">Offset: <b>${fmt2(ofInfo().now)}</b> available</span>` : ''} <button type="button" class="btn sm" data-offavail title="Type what your bank says is available to draw in the offset now">Update offset</button>` : ''}${paceBadge(c)}${trackBadge(c)}${metaOf(c, t)}</div>${spendStripHTML(c, m)}</div></td>${colsOf(c, t)}
       <td class="num"><input type="text" inputmode="decimal" class="asg" data-asg="${esc(c)}" value="${row.assigned[c] ? row.assigned[c].toFixed(2) : ''}" placeholder="0.00" title="Type an amount. +50 adds, -20 takes away."></td>
       <td class="num">${fmt2(row.activity[c])}</td>
       <td class="num"><span class="pill ${pill}">${fmt2(av)}</span>${Math.abs(row.activity[c] || 0) >= 0.005 ? `<span class="mact">${row.activity[c] < 0 ? fmt2(-row.activity[c]) + ' spent' : fmt2(row.activity[c]) + ' in'}</span>` : ''}</td>
@@ -5339,6 +5366,7 @@ function categoryHTML(c, m, P, row, t, FP) {
       <div><button class="btn sm primary" id="tgSave">Save target</button></div>
     </div>
     ${t ? `<p class="muted" style="margin-bottom:0">${esc(t.label)}. Needs ${fmt2(t.need)} this month: ${t.under > 0.005 ? `${fmt2(t.under)} still to go${(pp => pp ? ` (your pay on ${dayLabel(pp)} covers it)` : '')(paidByPay(fundingPlan(m, P), c))}.` : '✓ funded.'}</p>` : ''}
+    ${t && t.track ? `<p class="muted" style="margin:6px 0 0${t.track.state === 'behind' ? ';color:var(--warn)' : ''}">${esc(trackLine(t, tg.amount))}</p>` : ''}
     ${t && t.parts && t.parts.length ? `<table style="margin-top:6px;font-size:13px">${t.parts.map(p => `<tr><td>${esc(p.name)}${p.email ? ' <span class="rbadge">bill received</span>' : ''}</td><td class="muted">${p.n != null ? `${p.n} × ${fmt2(p.each)} this month` : p.monthly != null ? 'monthly cost' : `due ${dateLabel(p.due)}${p.amount ? ' · ' + fmt2(p.amount) : ''}`}</td><td class="num">${fmt2(p.monthly != null ? p.monthly : p.need)}</td></tr>`).join('')}</table>` : ''}
     ${!tg.type && sugg ? `<div class="bill" style="margin-top:8px"><div class="row" style="justify-content:space-between;gap:8px"><span>Suggested: <b>${esc(targetText(sugg.t, m))}</b></span><button type="button" class="btn sm" id="tgUse">Use</button></div><div class="muted" style="font-size:12px">${esc(sugg.why)}</div></div>` : ''}
   </div>
@@ -5404,10 +5432,11 @@ function bindCategory(c, m, P, row) {
     toast(e.target.checked ? `${c} is now a fixed cost: left out of your spending figures` : `${c} counts as spending again`);
   };
   $('#tgSave').onclick = () => {
-    const type = $('#tgType').value, amount = round2(parseFloat($('#tgAmt').value) || 0);
+    const type = $('#tgType').value, amount = round2(parseFloat($('#tgAmt').value) || 0), tg = plan.targets[c] || {};
     if (!type || (type !== 'bills' && !(amount > 0))) delete plan.targets[c];
     else plan.targets[c] = type === 'bills' ? {type} : type === 'monthly' || type === 'topup' ? {type, amount} : type === 'weekly' ? {type, amount, day: +$('#tgDay').value}
       : {type, amount, month: isMonth($('#tgMonth').value) ? $('#tgMonth').value : m, every: +$('#tgEvery').value};
+    if (plan.targets[c] && sameTarget(tg, plan.targets[c]) && tg.since) plan.targets[c].since = tg.since; // saved again unchanged: still counts from when it was first set
     savePlan(); renderBudgets();
   };
   if ($('#tgUse')) $('#tgUse').onclick = () => { useSuggested(c, m, P); renderBudgets(); };
