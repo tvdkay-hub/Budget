@@ -5512,9 +5512,9 @@ function drawReview() {
   rvIdx = list.length ? Math.max(0, Math.min(kept >= 0 ? kept : rvIdx, list.length - 1)) : 0;
   const it = list[rvIdx]; rvKey = it ? it.key : null; rvActs = it ? it.acts : [];
   $('#rvCount').textContent = list.length ? `· ${Math.min(rvIdx + 1, list.length)} of ${list.length}` : '';
-  $('#rvNav').hidden = !it;
+  $('#rvNav').style.display = it ? '' : 'none'; // style, not [hidden]: .row's display wins over [hidden]
   $('#rvNav').querySelector('[data-rvnav="prev"]').disabled = rvIdx === 0;
-  $('#rvBody').innerHTML = !it ? `<p style="font-size:16px;margin:10px 0">✓ ${rvDone ? `All done. You made ${rvDone} ${rvDone === 1 ? 'change' : 'changes'}.` : 'Nothing to fix right now.'}</p>${rvSkip.size ? `<p class="muted" style="font-size:13px">${rvSkip.size} skipped. Close and press Review budget again to see them.</p>` : ''}<div class="btnlist"><button type="button" class="btn sm primary" data-rvclose>Close</button></div>`
+  $('#rvBody').innerHTML = !it ? `<p style="font-size:16px;margin:10px 0">✓ ${rvDone ? `All done. You made ${rvDone} ${rvDone === 1 ? 'change' : 'changes'}.` : 'Nothing to fix right now.'}</p>${rvSkip.size ? `<p class="muted" style="font-size:13px">${rvSkip.size} skipped. Close and press Review budget again to see them.</p>` : ''}`
     : `<div class="co-sec" style="margin-top:4px">${it.title}</div>${it.c ? `<p class="rv-cat">${esc(it.c)}</p>` : ''}<ul class="co-lines"><li class="${it.key.startsWith('tgt') || it.key === 'rta-free' ? 'warn' : 'bad'}">${it.text}</li></ul>
       ${it.acts.length ? `<div class="btnlist">${it.acts.map((a, i) => `<button type="button" class="btn sm" data-rvact="${i}">${esc(a.label)}</button>`).join('')}</div>` : '<p class="muted" style="font-size:13px;margin:0">No quick fix for this one. Open it to fix it yourself.</p>'}
       ${it.c ? `<div class="btnlist" style="margin-top:8px"><button type="button" class="btn sm" data-rvopen="${esc(it.c)}">Open ${esc(it.c)}</button></div>` : ''}${it.why ? `<p class="rv-why">${esc(it.why)}</p>` : ''}`;
