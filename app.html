@@ -4245,6 +4245,19 @@ function openPayPlan(np) {
   ppTotals();
   const d = $('#payPlanDlg'); d.returnValue = ''; d.showModal();
 }
+// Unticking a line hands its amount out evenly to the top three other ticked lines (sign 1); ticking it again takes it back (sign -1)
+function ppSpread(i, sign) {
+  const num = s => parseFloat(String(s).replace(/[$,\s]/g, '')) || 0;
+  const cents = Math.round(num(ppState.rows[i].v) * 100);
+  const to = ppState.rows.map((x, j) => j).filter(j => j !== i && ppState.rows[j].on).slice(0, 3);
+  if (cents <= 0 || !to.length) return;
+  const each = Math.floor(cents / to.length), extra = cents - each * to.length; // leftover cents go to the first lines
+  to.forEach((j, k) => {
+    const x = ppState.rows[j];
+    x.v = (Math.max(0, Math.round(num(x.v) * 100) + sign * (each + (k < extra ? 1 : 0))) / 100).toFixed(2);
+    const inp = $(`#ppBody [data-ppa="${j}"]`); if (inp) inp.value = x.v;
+  });
+}
 // What's ticked, and what that leaves in Ready to Assign
 function ppPicked() {
   return ppState ? ppState.rows.map(r => { const v = parseFloat(String(r.v).replace(/[$,\s]/g, '')); return {c: r.c, amount: r.on && v > 0 ? round2(v) : 0}; }).filter(x => x.amount > 0) : [];
@@ -9184,7 +9197,7 @@ $('#ppOk').onclick = payPlanAssign; $('#ppNot').onclick = payPlanLater;
 $('#payPlanDlg').addEventListener('cancel', e => { e.preventDefault(); payPlanLater(); }); // Esc = Not now
 $('#ppBody').addEventListener('input', e => {
   const t = e.target, i = t.dataset && (t.dataset.ppc ?? t.dataset.ppa); if (!ppState || i == null || !ppState.rows[i]) return;
-  if (t.dataset.ppc != null) ppState.rows[i].on = t.checked; else ppState.rows[i].v = t.value;
+  if (t.dataset.ppc != null) { ppState.rows[i].on = t.checked; ppSpread(+i, t.checked ? -1 : 1); } else ppState.rows[i].v = t.value;
   ppTotals();
 });
 $('#gdOk').onclick = saveGoal; $('#gdCancel').onclick = () => $('#goalDlg').close(); $('#gdRemove').onclick = removeGoal;
