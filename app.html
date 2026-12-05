@@ -149,6 +149,8 @@ table.plan.lite .cmeta { display: flex; }
 .wkb.fut.due { border-color: var(--ink); color: var(--ink); } /* a bill comes out that week */
 .wkb .wkduew { font-style: normal; font-weight: 400; font-size: 10px; }
 .wkb small.wkdueln { color: var(--ink); font-weight: 600; }
+.wkb.wkq { height: 66px; }
+.wkb small.wkdate { color: var(--text-muted); }
 .wkb small.wkpaid { color: var(--good); font-weight: 600; }
 .wkb .wkok { position: absolute; top: 1px; left: 4px; font-size: 9px; font-style: normal; font-weight: 700; color: var(--good); }
 .wkb.cur { box-shadow: inset 0 0 0 2px var(--ink); }
@@ -3620,7 +3622,7 @@ const spendStripHTML = (c, m) => {
     const dueTip = b.due.length ? ` Due${b.future ? '' : ' still'}: ${b.due.map(x => `${x.name} ${x.varies ? 'about ' : ''}${fmt2(x.amount)} on ${dayLabel(x.date)}${x.outside ? ' (paid from the offset)' : ''}`).join(', ')}.` : '';
     const tip = `${shortDay(b.s)} – ${shortDay(b.e)}: ${b.future ? (b.due.length ? 'coming up' : 'not started yet') : `spent ${fmt2(b.spent)}`}${b.extra ? ` (${fmt2(b.bank)} from the bank ${b.extra > 0 ? '+' : '−'} ${fmt2(Math.abs(b.extra))} added by you)` : ''}${B.limit != null ? ` of ${fmt2(B.limit)}${b.over ? `, over by ${fmt2(b.spent - B.limit)}` : ''}` : ''}${b.cur ? ` · this ${word}` : ''}.${dueTip} ${paidTip} Click to add or change an amount.`;
     const main = b.future ? (b.dueSum > 0.005 ? `<span>${fmt(b.dueSum)}<i class="wkduew"> due</i></span>` : '–') : fmt(b.spent);
-    return `<button type="button" class="wkb ${cls}${b.cur ? ' cur' : ''}" data-wkadj="${esc(c)}" data-wks="${b.s}" title="${esc(tip)}"><small>${B.every === 'quarterly' ? 'Q' + (+b.s.slice(5, 7) + 2) / 3 + ' ' + b.s.slice(0, 4) : shortDay(b.s)}</small>${main}${!b.future && b.dueSum > 0.005 ? `<small class="wkdueln">+${fmt(b.dueSum)} due</small>` : b.paid.length ? `<small class="wkpaid">✓ ${fmt(b.paidSum)} paid</small>` : ''}${b.paid.length && b.dueSum > 0.005 ? '<i class="wkok" title="A bill was paid this week">✓</i>' : ''}${b.extra ? '<i class="wkadj">✎</i>' : ''}</button>`;
+    return `<button type="button" class="wkb ${cls}${B.every === 'quarterly' ? ' wkq' : ''}${b.cur ? ' cur' : ''}" data-wkadj="${esc(c)}" data-wks="${b.s}" title="${esc(tip)}"><small>${B.every === 'quarterly' ? 'Q' + (+b.s.slice(5, 7) + 2) / 3 + ' ' + b.s.slice(0, 4) : shortDay(b.s)}</small>${main}${B.every === 'quarterly' && (b.due.length || b.paid.length) ? `<small class="wkdate">${b.due.length ? 'due ' + shortDay(b.due[0].date) : 'paid ' + shortDay(b.paid.at(-1).date)}</small>` : ''}${!b.future && b.dueSum > 0.005 ? `<small class="wkdueln">+${fmt(b.dueSum)} due</small>` : b.paid.length ? `<small class="wkpaid">✓ ${fmt(b.paidSum)} paid</small>` : ''}${b.paid.length && b.dueSum > 0.005 ? '<i class="wkok" title="A bill was paid this week">✓</i>' : ''}${b.extra ? '<i class="wkadj">✎</i>' : ''}</button>`;
   }).join('')}</span>`;
 };
 // Click a block: add money spent that isn't in the bank (or take some off). Asks for the extra, not the total.
