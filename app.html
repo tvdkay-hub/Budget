@@ -5814,7 +5814,9 @@ function renderData() {
     const pick = await chooseAccounts(files, texts);
     if (!pick) { if (worthNote) $('#loadMsg').innerHTML = worthNote; return; }
     if (txns.length) await keepCopy('before loading ' + files.map(f => f.name).join(', '));
-    const before = newCount(), info = {}, n = importFiles(texts, info, pick.accts, pick.fresh), marked = newCount() - before;
+    // Ones this load marked New (not "New now less New before": a replaced older copy takes its mark with it, which made that -1)
+    const was = new Set(txns.filter(t => unchecked[t.id]).map(t => t.id)), info = {}, n = importFiles(texts, info, pick.accts, pick.fresh);
+    const marked = txns.filter(t => unchecked[t.id] && !was.has(t.id)).length;
     // A new account's balance goes into the budget's starting balance: its balance now, less what's come and gone since the budget started
     for (const [id, bal] of Object.entries(pick.balances))
       plan.opening = round2(plan.opening + bal - txns.filter(t => acctOf(t) === id && t.date > plan.cutoff).reduce((s, t) => s + t.amount, 0));
