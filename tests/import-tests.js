@@ -78,6 +78,27 @@ for (const form of ['debit', 'redated']) test(`settled provisional rows replace 
   assert.strictEqual(c.txns.filter(t => Math.abs(t.amount + 11.38) < 0.005).length, 1, 'Crisp once');
 });
 
+// An online order settles at a different total (substitutions): the provisional row is replaced if the settled one is within 10%
+for (const [amt, swapped] of [['-10.98', true], ['-15.00', false]]) test(`a provisional row that settles at ${amt} (was -11.38) is ${swapped ? '' : 'not '}replaced`, () => {
+  const c = fresh(); c.load([fx(JS)], ['js']);
+  const before = c.txns.length;
+  const {n, info} = c.load([settle(fx(JS), 'debit').replace('24/11/2026,-11.38,"Crisp 23"', `24/11/2026,${amt},"Crisp 23"`)], ['js']);
+  assert.strictEqual(n, 4);
+  assert.strictEqual(info.replaced, swapped ? 4 : 3);
+  assert.strictEqual(c.txns.length, before + (swapped ? 0 : 1), 'no duplicates');
+  assert.strictEqual(c.txns.filter(t => Math.abs(t.amount + 11.38) < 0.005).length, swapped ? 0 : 1, 'provisional Crisp');
+  assert.strictEqual(c.txns.filter(t => Math.abs(t.amount - Number(amt)) < 0.005).length, 1, 'settled Crisp');
+});
+
+// Once, loading a savings file took the spending account's "To …-00 -200" for an older copy of savings' "To …-01 -200" and deleted it
+test('a file for one account never replaces rows in another account', () => {
+  const c = fresh(), head = 'Date,Amount,Other Party,Description,Reference,Particulars,Analysis Code';
+  c.load([[head, '12/11/2025,-200.00,"To 0101-0123456-00","ONLINE BANKING","11:53-111111","WBC Internet","Transfer"'].join('\n')], ['']);
+  const {info} = c.load([[head, '01/11/2025,5.00,"Interest","CREDIT",,,', '15/11/2025,-200.00,"To 0101-0123456-01","ONLINE BANKING","09:31-22222","WBC Quick","Transfer"'].join('\n')], ['js']);
+  assert.strictEqual(info.replaced, 0);
+  assert.strictEqual(c.txns.filter(t => t.amount === -200).length, 2);
+});
+
 test('the same file twice adds nothing', () => {
   const c = fresh(); c.load([fx(SP), fx(JS), fx(MC)], ['', 'js', 'mc']);
   const {n} = c.load([fx(SP), fx(JS), fx(MC)], ['', 'js', 'mc']);

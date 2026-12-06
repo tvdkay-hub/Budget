@@ -1418,7 +1418,8 @@ function importFiles(fileTexts, info = {}, accts = [], fresh = new Set()) {
     }
     // A newer bank file is the truth for the days it covers. Westpac re-dates and re-words recent rows between downloads
     // (15 Nov "DEBIT" becomes 16 Nov "EFTPOS TRANSACTION"; "FRM … WBC QUICK" becomes "From … WBC Quick"), so a row you already had
-    // for those days that this file doesn't have, where the file has a row for the same amount within 4 days, is an older copy.
+    // for those days that this file doesn't have, where the file has a row for the same amount within 4 days (or, for a provisional
+    // row, a near amount), is an older copy.
     // It's replaced by the file's row (which takes over its category, note, flag and tags) and kept in Deleted transactions.
     // An older download (it still has rows the bank has since changed) isn't the truth for anything
     const olderFile = Object.entries(local).some(([k, v]) => { for (let i = 0; i < v.n; i++) if (deletedTx[k + '#' + i]?.replaced) return true; return false; });
@@ -1436,11 +1437,18 @@ function importFiles(fileTexts, info = {}, accts = [], fresh = new Set()) {
         for (let i = local[k]?.n || 0; i < had.length; i++) stale.push({id: had[i], k, t: before.get(had[i])}); // more than this file has
       }
       for (const [k, v] of Object.entries(local)) for (let i = 0; i < v.n; i++) if (!deletedTx[k + '#' + i]) mates.push({id: k + '#' + i, k, t: v.t});
-      const used = new Set(), pairs = [];
-      for (const s of stale) {
-        const m = mates.filter(x => x.k !== s.k && !used.has(x.id) && Math.abs(x.t.amount - s.t.amount) < 0.005 && Math.abs(daysBetween(x.t.date, s.t.date)) <= 4 && samePayee(x.t, s.t))
-          .sort((a, b) => (before.has(a.id) - before.has(b.id)) || Math.abs(daysBetween(a.t.date, s.t.date)) - Math.abs(daysBetween(b.t.date, s.t.date)))[0];
-        if (m) { used.add(m.id); pairs.push([s, m]); }
+      // First the same amount to the cent; then, for provisional rows still left, a near amount (within 10%): an online grocery order
+      // settles at a different total once substitutions are known, and is re-worded too ("… Online NZ" becomes "… Online 02").
+      // A settled row only ever matches the exact amount, so two different purchases from one shop aren't taken for one.
+      const used = new Set(), pairs = [], done = new Set();
+      const gap = (x, s) => Math.abs(daysBetween(x.t.date, s.t.date));
+      for (const pass of [0, 1]) for (const s of stale) {
+        if (done.has(s.id) || (pass === 1 && !provisional(s.t))) continue;
+        const near = x => pass === 0 ? Math.abs(x.t.amount - s.t.amount) < 0.005
+          : Math.sign(x.t.amount) === Math.sign(s.t.amount) && Math.abs(x.t.amount - s.t.amount) <= Math.abs(s.t.amount) * 0.1;
+        const m = mates.filter(x => x.k !== s.k && !used.has(x.id) && near(x) && gap(x, s) <= 4 && samePayee(x.t, s.t))
+          .sort((a, b) => (before.has(a.id) - before.has(b.id)) || Math.abs(a.t.amount - s.t.amount) - Math.abs(b.t.amount - s.t.amount) || gap(a, s) - gap(b, s))[0];
+        if (m) { used.add(m.id); done.add(s.id); pairs.push([s, m]); }
       }
       // Safety: lots of them at once means something else is going on (a file saved in Excel, or the wrong account), so change nothing
       if (pairs.length > 10 || (pairs.length > 3 && pairs.length > inRange / 2)) info.blocked += pairs.length;
