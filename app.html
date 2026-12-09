@@ -1689,7 +1689,8 @@ const isFixed = c => !!(plan.fixed && plan.fixed[c]);
 // How a bill category's bar reads: 'month' = everything due this month, 'next' = just the next payment (for bills that repeat weekly or
 // fortnightly, where "half of this month" says little). plan.barView[c] is your choice; otherwise automatic from how often its bills come.
 const repeatsOften = b => b.rhythm !== 'once' && !b.months && b.days < 28;
-const barViewOf = (c, bills) => { const v = (plan.barView || {})[c]; return v === 'month' || v === 'next' ? v : (bills || []).some(repeatsOften) ? 'next' : 'month'; };
+const differentDays = bills => new Set((bills || []).filter(b => b.rhythm !== 'once' && b.next).map(b => b.next.slice(8))).size > 1; // regular bills that come out on different days of the month
+const barViewOf = (c, bills) => { const v = (plan.barView || {})[c]; return v === 'month' || v === 'next' ? v : (bills || []).some(repeatsOften) || differentDays(bills) ? 'next' : 'month'; };
 const fixedCats = () => Object.keys(plan.fixed || {}).filter(c => plan.fixed[c] && KIND[c] === 'expense');
 // Your accounts. Data from before there were accounts is all from one, so that one shows up until you've named it.
 const acctList = () => accounts.length ? accounts : txns.length ? [{id: '', name: 'My account', num: ''}] : [];
@@ -3084,7 +3085,7 @@ function billsTarget(c, m, asg, carry) {
       const v = round2(ds.slice(0, n).reduce((s, d) => s + billAmtOn(b, d), 0)); // a pay-back's last payment can be smaller
       need += v; parts.push({name: b.name, monthly: v, n, each: b.amount}); continue;
     }
-    if ((b.months ? b.months * 30.44 : b.days) <= 31) { if (mailed(b)) continue; const v = round2(b.amount * perYear(b) / 12); need += v; parts.push({name: b.name, monthly: v}); continue; }
+    if ((b.months ? b.months * 30.44 : b.days) <= 31) { if (mailed(b)) continue; const v = round2(b.amount * perYear(b) / 12); need += v; parts.push({name: b.name, monthly: v, next: b.next}); continue; }
     const due = billDates(b, start, addDays(start, 800))[0];
     if (due) parts.push({name: b.name, due, amount: b.amount});
   }
@@ -3118,11 +3119,11 @@ function suggestTarget(c, m, P) {
     const names = nameList([...new Set(bills.map(b => b.name))]);
     if (reg.some(b => !b.months && b.days < 28)) // weekly or fortnightly payments: a flat monthly amount would be wrong in months with an extra one
       return {t: {type: 'bills'}, why: `${names}. Counts the payments that fall in each month (some months have an extra one)`};
-    if (reg.length === bills.length && reg.every(b => often(b) && !b.varies))
+    if (reg.length === bills.length && reg.every(b => often(b) && !b.varies) && !differentDays(reg)) // bills on different days are better followed one by one, each by its own date
       return {t: {type: 'monthly', amount: round2(reg.reduce((s, b) => s + b.amount * perYear(b) / 12, 0))}, why: `${names}${reg.some(b => b.rhythm !== 'monthly') ? ', as a monthly amount' : ''}`};
     if (reg.length === 1 && bills.length === 1 && !often(reg[0]) && !reg[0].varies)
       return {t: {type: 'byDate', amount: reg[0].amount, month: reg[0].next.slice(0, 7), every: reg[0].months || Math.max(1, Math.round(reg[0].days / 30.44))}, why: `${names}, ${reg[0].rhythm}`};
-    return {t: {type: 'bills'}, why: `${names}${bills.some(b => b.email) ? ' (real bills from your email)' : ''}. The amount changes with each bill`};
+    return {t: {type: 'bills'}, why: `${names}${bills.some(b => b.email) ? ' (real bills from your email)' : ''}. ${reg.length && reg.every(b => !b.varies) && differentDays(reg) ? 'They come out on different days, so each is set aside for by its own date' : 'The amount changes with each bill'}`};
   }
   if (!R.avg) return null;
   const n = [3, 6, 12].includes(+R.months) ? +R.months : 3, step = [1, 5, 10, 50].includes(+R.roundTo) ? +R.roundTo : 10;
@@ -4641,7 +4642,7 @@ function categoryHTML(c, m, P, row, t, FP) {
     </div>
     ${t ? `<p class="muted" style="margin-bottom:0">${esc(t.label)}. Needs ${fmt2(t.need)} this month: ${t.under > 0.005 ? `${fmt2(t.under)} still to go${(pp => pp ? ` (your pay on ${dayLabel(pp)} covers it)` : '')(paidByPay(fundingPlan(m, P), c))}.` : '✓ funded.'}</p>` : ''}
     ${t && t.track ? `<p class="muted" style="margin:6px 0 0${t.track.state === 'behind' ? ';color:var(--warn)' : ''}">${esc(trackLine(t, tg.amount))}</p>` : ''}
-    ${t && t.parts && t.parts.length ? `<table style="margin-top:6px;font-size:13px">${t.parts.map(p => `<tr><td>${esc(p.name)}${p.email ? ' <span class="rbadge">bill received</span>' : ''}</td><td class="muted">${p.n != null ? `${p.n} × ${fmt2(p.each)} this month` : p.monthly != null ? 'monthly cost' : `due ${dateLabel(p.due)}${p.amount ? ' · ' + fmt2(p.amount) : ''}`}</td><td class="num">${fmt2(p.monthly != null ? p.monthly : p.need)}</td></tr>`).join('')}</table>` : ''}
+    ${t && t.parts && t.parts.length ? `<table style="margin-top:6px;font-size:13px">${t.parts.map(p => `<tr><td>${esc(p.name)}${p.email ? ' <span class="rbadge">bill received</span>' : ''}</td><td class="muted">${p.n != null ? `${p.n} × ${fmt2(p.each)} this month` : p.monthly != null ? `monthly cost${p.next ? ', next ' + dateLabel(p.next) : ''}` : `due ${dateLabel(p.due)}${p.amount ? ' · ' + fmt2(p.amount) : ''}`}</td><td class="num">${fmt2(p.monthly != null ? p.monthly : p.need)}</td></tr>`).join('')}</table>` : ''}
     ${!tg.type && sugg ? `<div class="bill" style="margin-top:8px"><div class="row" style="justify-content:space-between;gap:8px"><span>Suggested: <b>${esc(targetText(sugg.t, m))}</b></span><button type="button" class="btn sm" id="tgUse">Use</button></div><div class="muted" style="font-size:12px">${esc(sugg.why)}</div></div>` : ''}
   </div>
   ${(() => { const S = spendCheckOf(c), raw = (plan.spendCheck || {})[c] || {}, ev = S ? S.every : 'off', day = S ? S.day : SETTINGS.weekStartDay;
