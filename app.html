@@ -3069,7 +3069,7 @@ function targetInfoRaw(c, m, row) {
   if (!(t.amount > 0)) return null;
   if (t.type === 'topup') {
     const need = Math.max(0, round2(t.amount - carry));
-    return {label: `Top up to ${fmt(t.amount)}`, need, under: Math.max(0, round2(need - asg)), progress: Math.min(1, Math.max(0, (carry + asg) / t.amount))};
+    return {label: `Top up to ${fmt(t.amount)}`, need, under: Math.max(0, round2(t.amount - carry - asg)), progress: Math.min(1, Math.max(0, (carry + asg) / t.amount))}; // what's held is carry + assigned, so money you took out (negative assigned) counts
   }
   if (t.type === 'weekly') {
     const day = Number.isInteger(t.day) ? t.day : SETTINGS.weekStartDay;
@@ -3091,7 +3091,7 @@ function targetInfoRaw(c, m, row) {
   }
   if (t.type === 'monthly' && isTopUpCat(c)) { // nice to have: top up to the amount, what's left over from last month counts
     const need = Math.max(0, round2(t.amount - carry));
-    return {label: `Top up to ${fmt(t.amount)} each month`, need, under: Math.max(0, round2(need - asg)), progress: Math.min(1, Math.max(0, (carry + asg) / t.amount))};
+    return {label: `Top up to ${fmt(t.amount)} each month`, need, under: Math.max(0, round2(t.amount - carry - asg)), progress: Math.min(1, Math.max(0, (carry + asg) / t.amount))}; // what's held is carry + assigned, so money you took out (negative assigned) counts
   }
   if (t.type !== 'byDate') return {label: `${fmt(t.amount)} every month`, need: t.amount, under: Math.max(0, round2(t.amount - asg)), progress: Math.min(1, Math.max(0, asg / t.amount))};
   const {due, overdue} = cycleDue(c, t, m); // a one-off whose month has passed, or a repeating one not paid yet: the full amount is asked for now, and it says so
