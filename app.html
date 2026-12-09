@@ -1327,11 +1327,11 @@ function suggestKw(t) {
   for (let i = 1; i < w.length && k.length < 4; i++) k += ' ' + w[i];
   return k;
 }
-function applyKeyword(kw, cat) {
+function applyKeyword(kw, cat, amt) { // amt (optional): only payments about that size
   // Newest rule goes last so it wins. Older rules it fully covers (e.g. "new world albany" under "new world") are dropped.
-  keywordRules = keywordRules.filter(r => !r.kw.includes(kw)).concat({kw, cat});
+  keywordRules = keywordRules.filter(r => amt > 0 ? !(r.amt === amt && r.kw === kw) : !(!(r.amt > 0) && r.kw.includes(kw))).concat(amt > 0 ? {kw, cat, amt} : {kw, cat});
   // Earlier changes to matching payees or transactions would beat the rule, so clear them
-  for (const t of txns) if (kwMatch(t, kw)) { delete overrides[t.id]; delete payeeRules[normPayee(t)]; }
+  for (const t of txns) if (kwMatch(t, kw) && (!(amt > 0) || Math.abs(Math.abs(t.amount) - amt) <= Math.max(0.05, amt * 0.03))) { delete overrides[t.id]; delete payeeRules[normPayee(t)]; }
   store.set('keywordRules', keywordRules); store.set('payeeRules', payeeRules); store.set('overrides', overrides);
 }
 
@@ -1800,7 +1800,7 @@ function deleteCategory(c, to = '') {
   plan.hidden = (plan.hidden || []).filter(x => x !== c);
   for (const k in payeeRules) if (payeeRules[k] === c) { if (to) payeeRules[k] = to; else delete payeeRules[k]; }
   for (const k in overrides) if (overrides[k] === c) { if (to) overrides[k] = to; else delete overrides[k]; }
-  keywordRules = to ? keywordRules.map(r => r.cat === c ? {kw: r.kw, cat: to} : r) : keywordRules.filter(r => r.cat !== c);
+  keywordRules = to ? keywordRules.map(r => r.cat === c ? {...r, cat: to} : r) : keywordRules.filter(r => r.cat !== c);
   for (const b of billCfg.added) if (b.cat === c) b.cat = to; // bills you've added yourself (no category if there's nowhere to move them)
   for (const id in splits) {
     if (!splits[id].some(p => p.cat === c)) continue;
@@ -1858,7 +1858,7 @@ function renameCategory(old, name, group) {
     const swap = v => v === old ? name : v;
     for (const k in payeeRules) payeeRules[k] = swap(payeeRules[k]);
     for (const k in overrides) overrides[k] = swap(overrides[k]);
-    keywordRules = keywordRules.map(r => ({kw: r.kw, cat: swap(r.cat)}));
+    keywordRules = keywordRules.map(r => ({...r, cat: swap(r.cat)}));
     for (const id in splits) splits[id] = splits[id].map(p => ({cat: swap(p.cat), amount: p.amount}));
     for (const b of billCfg.added) b.cat = swap(b.cat); // bills you've added yourself
     for (const m in plan.assigned) if (old in plan.assigned[m]) { plan.assigned[m][name] = plan.assigned[m][old]; delete plan.assigned[m][old]; }
@@ -5688,7 +5688,7 @@ function saveSplit() {
 // The "Apply to all" rules you've made, newest first, each with a Remove button
 function kwRulesHTML() {
   if (!keywordRules.length) return '';
-  const rows = keywordRules.map((r, i) => `<tr><td>Payee contains "<b>${esc(r.kw)}</b>"</td><td>${esc(r.cat)}</td>
+  const rows = keywordRules.map((r, i) => `<tr><td>Payee contains "<b>${esc(r.kw)}</b>"${r.amt > 0 ? ` and about <b>${fmt2(r.amt)}</b>` : ''}</td><td>${esc(r.cat)}</td>
     <td class="num muted">${(n => `${n} transaction${n === 1 ? '' : 's'}`)(txns.filter(t => kwMatch(t, r.kw)).length)}</td><td><button class="btn sm" data-kwdel="${i}">Remove</button></td></tr>`).reverse().join('');
   return `<details id="kwList" ${kwOpen ? 'open' : ''} style="margin-top:10px"><summary>Your "Apply to all" rules (${keywordRules.length})</summary>
     <table style="margin-top:6px;width:auto"><tbody>${rows}</tbody></table>

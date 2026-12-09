@@ -201,6 +201,20 @@ test('the money always adds up, with everything above in one budget', () => {
       tx('2026-02-03', -89.99, 'Shopping', {acct: 'cc'}), tx('2026-02-15', 2000, 'Pay & Tax Refunds'), tx('2026-02-18', -333.33, 'Groceries'), tx('2026-03-05', -30, 'Pets')]}), 'mixed');
 });
 
+test('a rule with an amount sends one payee\'s payments to different categories by size (and beats a plain payee rule)', () => {
+  const c = budget();
+  c.keywordRules = [{kw: 'aa insurance', cat: 'Insurance'}, {kw: 'aa insurance', cat: 'AA house', amt: 282.71}, {kw: 'aa insurance', cat: 'AA contents', amt: 52.92}, {kw: 'aa insurance', cat: 'AA car', amt: 14.14}];
+  const pay = amount => ({id: 'x' + amount, date: '2026-02-16', amount, party: 'AA Insurance', desc: 'DIRECT DEBIT'});
+  const cat = v => c.categorise(pay(v));
+  assert.strictEqual(cat(-282.71), 'AA house');
+  assert.strictEqual(cat(-282.81), 'AA house'); // the bank's amount drifts a little
+  assert.strictEqual(cat(-53.68), 'AA contents'); // last year's contents price, within 3%
+  assert.strictEqual(cat(-14.13), 'AA car');
+  assert.strictEqual(cat(-99), 'Insurance'); // nothing about that size: the plain rule
+  c.payeeRules = {[c.normPayee(pay(1))]: 'Insurance'};
+  assert.strictEqual(cat(-52.92), 'AA contents'); // an amount rule wins over a payee rule
+});
+
 let failed = 0;
 for (const [name, fn] of tests) {
   try { fn(); console.log('ok   ' + name); } catch (e) { failed++; console.log('FAIL ' + name + '\n     ' + e.message); }

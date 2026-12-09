@@ -127,8 +127,10 @@ function categorise(t) {
   if (overrides[t.id]) return overrides[t.id];
   const held = heldCat(t); if (held && KIND[held]) return held;
   const p = normPayee(t);
+  // rules that also name an amount (three AA Insurance payments, three lines) come first: the same payee goes to different categories by size
+  for (let i = keywordRules.length - 1; i >= 0; i--) { const r = keywordRules[i]; if (r.amt > 0 && p.includes(r.kw) && Math.abs(Math.abs(t.amount) - r.amt) <= Math.max(0.05, r.amt * 0.03)) return r.cat; }
   if (payeeRules[p]) return payeeRules[p];
-  for (let i = keywordRules.length - 1; i >= 0; i--) if (p.includes(keywordRules[i].kw)) return keywordRules[i].cat;
+  for (let i = keywordRules.length - 1; i >= 0; i--) if (!(keywordRules[i].amt > 0) && p.includes(keywordRules[i].kw)) return keywordRules[i].cat;
   const text = searchText(t), party = (t.party || '').toLowerCase();
   if (!ruleMemo) return ruleCat(t, text, party);
   // during compute(): the built-in rules only look at the text, the payer and the sign, so each distinct one is worked out once
