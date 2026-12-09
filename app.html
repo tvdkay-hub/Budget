@@ -2833,7 +2833,7 @@ function dataChecks() {
     const r = P.by[m], prev = P.by[addMonths(m, -1)], bad = [];
     for (const c of Object.keys(r.available)) {
       if (Math.abs(r.carry[c] + r.assigned[c] + r.activity[c] - r.available[c]) > 0.01) bad.push(`${esc(c)}: carried over + assigned + spent doesn't equal Available`);
-      if (prev && c in prev.available && Math.abs(r.carry[c] - Math.max(0, prev.available[c])) > 0.01) bad.push(`${esc(c)}: carried over isn't last month's Available`);
+      if (prev && c in prev.available && Math.abs(r.carry[c] - Math.max(0, prev.available[c])) > 0.01 && !(prev.available[c] > 0 && prev.available[c] < TINY_LEFTOVER)) bad.push(`${esc(c)}: carried over isn't last month's Available`);
     }
     const bal = calcBalance(addDays(addMonths(m, 1) + '-01', -1)), cashGap = round2(r.cash - bal); // to the month's end, so hand entries dated later this month count on both sides
     if (Math.abs(cashGap) > 0.01) bad.push(`The budget's cash is ${fmt2(r.cash)} but your balance is ${fmt2(bal)}`);

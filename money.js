@@ -267,6 +267,7 @@ function computePlan(endMonth) {
   return r;
 }
 
+const TINY_LEFTOVER = 0.05; // under this, a category's leftover goes back to Ready to Assign at month end
 function computePlanRaw(endMonth) {
   if (!isMonth(plan.start) || !plan.cutoff) return null;
   const budgetCats = allCats().filter(([, k]) => k !== 'income').map(([n]) => n);
@@ -303,23 +304,28 @@ function computePlanRaw(endMonth) {
     cardPaid += cardPaidIn[m] || 0;
     const asg = plan.assigned[m] || {}, a = act[m] || {};
     const r = {carry: {}, assigned: {}, activity: {}, available: {}, inflow: inflow[m], adj: adj[m], over: 0, assignedTotal: 0, carryTotal: 0, activityTotal: 0};
+    let released = 0;
     for (const c of budgetCats) {
-      const carry = prev ? Math.max(0, prev.available[c]) : 0, asgC = asg[c] || 0, actC = a[c] || 0, av = round2(carry + asgC + actC);
+      const pa = prev ? prev.available[c] : 0, tiny = pa > 0.005 && pa < TINY_LEFTOVER; // a few cents left over go back to Ready to Assign, not carried
+      if (tiny) released += pa;
+      const carry = prev && !tiny ? Math.max(0, pa) : 0, asgC = asg[c] || 0, actC = a[c] || 0, av = round2(carry + asgC + actC);
       r.carry[c] = carry; r.assigned[c] = asgC; r.activity[c] = actC; r.available[c] = av;
       r.carryTotal += carry; r.assignedTotal += asgC; r.activityTotal += actC;
       if (av < 0) r.over += av;
     }
+    r.released = round2(released);
     r.cardPaid = round2(cardPaid); // paid to carried cards so far: they came out of the card's category, so Ready to Assign keeps them
     cash += r.inflow + r.adj + r.activityTotal; r.cash = cash;
     totalAsg += r.assignedTotal;
     P.by[m] = r; prev = r;
   }
   // Ready to Assign = money in so far, minus overspending from earlier months, minus everything assigned (this month and later)
-  let inSoFar = plan.opening, overSoFar = 0, asgSoFar = 0; prev = null;
+  let inSoFar = plan.opening, overSoFar = 0, asgSoFar = 0, relSoFar = 0; prev = null;
   for (const m of months) {
     const r = P.by[m];
     r.overLast = prev ? prev.over : 0;
-    r.leftover = inSoFar + overSoFar - asgSoFar;
+    relSoFar += r.released;
+    r.leftover = inSoFar + overSoFar - asgSoFar + relSoFar;
     r.future = totalAsg - asgSoFar - r.assignedTotal;
     r.rta = round2(r.leftover + r.inflow + r.adj + r.overLast - r.assignedTotal - r.future);
     inSoFar += r.inflow + r.adj; asgSoFar += r.assignedTotal; overSoFar += r.overLast; prev = r;
