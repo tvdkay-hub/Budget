@@ -3146,7 +3146,7 @@ function billsTarget(c, m, asg, carry) {
     const first = txns.reduce((a, t) => t.date < a ? t.date : a, '9999-99-99'), covered = first > start ? 1 : Math.min(12, Math.max(1, monthDiff(first.slice(0, 7), m))); // only the months you actually have
     need = Math.ceil(s / covered); est = true; label = `Follows your bills: about ${fmt(need)} until this month's bill arrives`;
   }
-  return {label, need, under: Math.max(0, round2(need - asg)), progress: need > 0 ? Math.min(1, Math.max(0, asg / need)) : 1, parts, est};
+  return {label, need, under: need > 0 ? Math.max(0, round2(need - asg)) : 0, progress: need > 0 ? Math.min(1, Math.max(0, asg / need)) : 1, parts, est}; // nothing needed this month: money taken out doesn't create a shortfall
 }
 // A suggested target for a category: from its bills on the Bills tab, or else from what you've spent in it lately
 // How targets get set automatically (Target settings card on the Budget tab). Saved in the plan, so it syncs and Undo covers it.
