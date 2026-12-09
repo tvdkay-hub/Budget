@@ -145,7 +145,7 @@ table.plan.lite .cmeta { display: flex; }
 .wkb.ok { background: color-mix(in srgb, var(--good) 22%, transparent); }
 .wkb.over { background: color-mix(in srgb, var(--bad) 26%, transparent); }
 .wkb.nolim { background: color-mix(in srgb, var(--text-muted) 15%, transparent); }
-.wkb.fut { border: 1px dashed var(--border); color: var(--text-muted); }
+.wkb.fut { border: 1px dashed var(--text-muted); color: var(--text-secondary); }
 .wkb.fut.due { border-color: var(--ink); color: var(--ink); } /* a bill comes out that week */
 .wkb .wkduew { font-style: normal; font-weight: 400; font-size: 10px; }
 .wkb small.wkdueln { color: var(--ink); font-weight: 600; }
@@ -923,6 +923,26 @@ try { var d = document.documentElement, th = localStorage.getItem('budget-theme'
 </dialog>
 <div id="flagMenu" class="menu hidden" role="menu"></div>
 <div id="toast" class="hidden" role="status"></div>
+<dialog id="wkDlg" style="width:min(460px,94vw)">
+  <form method="dialog">
+    <h2 style="margin:0 0 4px;font-size:16px" id="wkTitle"></h2>
+    <p class="muted" id="wkSub" style="margin:0 0 10px"></p>
+    <div id="wkLists" style="font-size:13px;display:grid;gap:6px;margin-bottom:12px"></div>
+    <div style="display:grid;gap:8px">
+      <div id="wkModeRow" style="display:none;font-size:13px">
+        <label style="margin-right:12px"><input type="radio" name="wkMode" value="add" checked> Add to the current extra</label>
+        <label><input type="radio" name="wkMode" value="set"> Replace it</label>
+      </div>
+      <label id="wkLbl">Spending that isn't in the bank <input type="text" id="wkAmt" inputmode="decimal" autocomplete="off" placeholder="e.g. 180, or -20 to take some off" style="width:100%"></label>
+      <div id="wkErr" style="font-size:13px;color:var(--bad)" role="alert"></div>
+    </div>
+    <div style="display:flex;flex-direction:row-reverse;gap:8px;margin-top:16px">
+      <button class="btn primary" value="ok" id="wkOk">Save</button>
+      <button class="btn" value="cancel" formnovalidate>Cancel</button>
+      <button class="btn" value="clear" id="wkClear" formnovalidate style="margin-right:auto">Clear extra</button>
+    </div>
+  </form>
+</dialog>
 <dialog id="pnDlg">
   <form method="dialog">
     <h2 style="margin:0 0 6px;font-size:16px">Rename payee</h2>
@@ -2952,22 +2972,44 @@ const spendStripHTML = (c, m) => {
     const cls = (b.future ? 'fut' : b.over ? 'over' : B.limit == null ? 'nolim' : 'ok') + (b.future && b.dueSum > 0.005 ? ' due' : '');
     const paidTip = b.paid.length ? ` Paid: ${b.paid.map(x => `${x.name} ${fmt2(x.amount)} on ${dayLabel(x.date)}`).join(', ')}.` : '';
     const dueTip = b.due.length ? ` Due${b.future ? '' : ' still'}: ${b.due.map(x => `${x.name} ${x.varies ? 'about ' : ''}${fmt2(x.amount)} on ${dayLabel(x.date)}${x.outside ? ' (paid from the offset)' : ''}`).join(', ')}.` : '';
-    const tip = `${shortDay(b.s)} – ${shortDay(b.e)}: ${b.future ? (b.due.length ? 'coming up' : 'not started yet') : `spent ${fmt2(b.spent)}`}${b.extra ? ` (${fmt2(b.bank)} from the bank ${b.extra > 0 ? '+' : '−'} ${fmt2(Math.abs(b.extra))} added by you)` : ''}${B.limit != null ? ` of ${fmt2(B.limit)}${b.over ? `, over by ${fmt2(b.spent - B.limit)}` : ''}` : ''}${b.cur ? ` · this ${word}` : ''}.${dueTip} ${paidTip} Click to add or change an amount.`;
+    const tip = `${shortDay(b.s)} – ${shortDay(b.e)}: ${b.future ? (b.due.length ? 'coming up' : 'not started yet') : `spent ${fmt2(b.spent)}`}${b.extra ? ` (${fmt2(b.bank)} from the bank ${b.extra > 0 ? '+' : '−'} ${fmt2(Math.abs(b.extra))} added by you)` : ''}${B.limit != null ? ` of ${fmt2(B.limit)}${b.over ? `, over by ${fmt2(b.spent - B.limit)}` : ''}` : ''}${b.cur ? ` · this ${word}` : ''}.${dueTip} ${paidTip} Click for details, or to add an amount.`;
     const main = b.future ? (b.dueSum > 0.005 ? `<span>${fmt(b.dueSum)}<i class="wkduew"> due</i></span>` : '–') : fmt(b.spent);
-    return `<button type="button" class="wkb ${cls}${B.every === 'quarterly' ? ' wkq' : ''}${b.cur ? ' cur' : ''}" data-wkadj="${esc(c)}" data-wks="${b.s}" title="${esc(tip)}"><small>${B.every === 'quarterly' ? 'Q' + (+b.s.slice(5, 7) + 2) / 3 + ' ' + b.s.slice(0, 4) : shortDay(b.s)}</small>${main}${B.every === 'quarterly' && (b.due.length || b.paid.length) ? `<small class="wkdate">${b.due.length ? 'due ' + shortDay(b.due[0].date) : 'paid ' + shortDay(b.paid.at(-1).date)}</small>` : ''}${b.cur && !b.future && B.limit != null ? (v => `<small class="wkleft${b.over ? ' over' : ''}">${v < 100 ? fmt2(v) : fmt(v)} ${b.over ? 'over' : 'left'}</small>`)(Math.abs(round2(B.limit - b.spent))) : !b.future && b.dueSum > 0.005 ? `<small class="wkdueln">+${fmt(b.dueSum)} due</small>` : b.paid.length ? `<small class="wkpaid">✓ ${fmt(b.paidSum)} paid</small>` : ''}${b.paid.length && b.dueSum > 0.005 ? '<i class="wkok" title="A bill was paid this week">✓</i>' : ''}${b.extra ? '<i class="wkadj">✎</i>' : ''}</button>`;
+    return `<button type="button" class="wkb ${cls}${B.every === 'quarterly' ? ' wkq' : ''}${b.cur ? ' cur' : ''}" data-wkadj="${esc(c)}" data-wks="${b.s}" title="${esc(tip)}" aria-label="${esc(tip.replace(/ Click for details, or to add an amount./, ''))}"><small>${B.every === 'quarterly' ? 'Q' + (+b.s.slice(5, 7) + 2) / 3 + ' ' + b.s.slice(0, 4) : shortDay(b.s)}</small>${main}${B.every === 'quarterly' && (b.due.length || b.paid.length) ? `<small class="wkdate">${b.due.length ? 'due ' + shortDay(b.due[0].date) : 'paid ' + shortDay(b.paid.at(-1).date)}</small>` : ''}${b.cur && !b.future && B.limit != null ? (v => `<small class="wkleft${b.over ? ' over' : ''}">${v < 100 ? fmt2(v) : fmt(v)} ${b.over ? 'over' : 'left'}</small>`)(Math.abs(round2(B.limit - b.spent))) : !b.future && b.dueSum > 0.005 ? `<small class="wkdueln">+${fmt(b.dueSum)} due</small>` : b.paid.length ? `<small class="wkpaid">✓ ${fmt(b.paidSum)} paid</small>` : ''}${b.paid.length && b.dueSum > 0.005 ? '<i class="wkok" title="A bill was paid this week">✓</i>' : ''}${b.extra ? '<i class="wkadj">✎</i>' : ''}</button>`;
   }).join('')}</span>`;
 };
-// Click a block: add money spent that isn't in the bank (or take some off). Asks for the extra, not the total.
+// Click a block: see what's due/paid, and add money spent that isn't in the bank (or take some off).
+let wkCtx = null;
+const spendWord = B => B.every === 'quarterly' ? 'quarter' : B.len === 7 ? 'week' : 'fortnight';
 const editSpendBlock = (c, s, m) => {
   const B = spendBlocks(c, m), b = B && B.blocks.find(x => x.s === s); if (!b) return;
-  const v = prompt(`${c}, ${B.every === 'quarterly' ? 'quarter' : B.len === 7 ? 'week' : 'fortnight'} from ${shortDay(b.s)} to ${shortDay(b.e)}\nFrom the bank: ${fmt2(b.bank)}\n\nAdd spending that isn't in the bank (e.g. 180 paid on another card). Use -20 to take some off. Leave empty or 0 to clear.`, b.extra ? String(b.extra) : '');
-  if (v === null) return;
-  const n = round2(parseFloat(String(v).replace(/[$,\s]/g, '')) || 0);
+  wkCtx = {c, s, m, extra: b.extra, word: spendWord(B)};
+  $('#wkTitle').textContent = `${c}: ${wkCtx.word} from ${shortDay(b.s)} to ${shortDay(b.e)}`;
+  $('#wkSub').textContent = b.future ? 'Not started yet.' : `From the bank: ${fmt2(b.bank)}${b.extra ? ` · extra you added: ${fmt2(b.extra)} · total ${fmt2(b.spent)}` : ''}${B.limit != null ? ` · limit ${fmt2(B.limit)}` : ''}`;
+  const li = (t, arr, f) => arr.length ? `<div><b>${t}</b><br>${arr.map(f).join('<br>')}</div>` : '';
+  $('#wkLists').innerHTML = li(b.future ? 'Coming up' : 'Still to pay', b.due, x => `${esc(x.name)} ${x.varies ? 'about ' : ''}${fmt2(x.amount)} on ${dayLabel(x.date)}${x.outside ? ' (paid from the offset)' : ''}`)
+    + li('Paid', b.paid, x => `${esc(x.name)} ${fmt2(x.amount)} on ${dayLabel(x.date)}`);
+  $('#wkModeRow').style.display = b.extra ? '' : 'none';
+  document.querySelector('input[name="wkMode"][value="add"]').checked = true;
+  $('#wkAmt').value = ''; $('#wkErr').textContent = ''; $('#wkClear').hidden = !b.extra;
+  const d = $('#wkDlg'); d.returnValue = ''; d.showModal(); $('#wkAmt').focus();
+};
+$('#wkAmt').addEventListener('input', () => { $('#wkErr').textContent = ''; });
+$('#wkOk').addEventListener('click', e => { // keep the dialog open if the amount isn't a number
+  const t = $('#wkAmt').value.trim();
+  if (!t || /^[-+]?\$?\s*-?[\d,]*\.?\d+$/.test(t.replace(/\s/g, ''))) return;
+  e.preventDefault(); $('#wkErr').textContent = `"${t}" isn't an amount. Use a number like 180 or -20.`; $('#wkAmt').select();
+});
+$('#wkDlg').addEventListener('close', () => {
+  const v = $('#wkDlg').returnValue, x = wkCtx; wkCtx = null;
+  if (!x || (v !== 'ok' && v !== 'clear')) return;
+  const {c, s} = x, t = $('#wkAmt').value.replace(/[$,\s]/g, '');
+  let n = v === 'clear' ? 0 : t === '' ? x.extra : round2(parseFloat(t) || 0);
+  if (v === 'ok' && t !== '' && x.extra && document.querySelector('input[name="wkMode"]:checked').value === 'add') n = round2(x.extra + n);
   plan.spendAdj = plan.spendAdj || {}; const o = plan.spendAdj[c] || (plan.spendAdj[c] = {});
   if (n) o[s] = n; else { delete o[s]; if (!Object.keys(o).length) delete plan.spendAdj[c]; }
   savePlan(); renderBudgets();
-  toast(n ? `${c}: ${fmt2(Math.abs(n))} ${n > 0 ? 'added to' : 'taken off'} the week from ${shortDay(s)}` : `${c}: the week from ${shortDay(s)} is back to the bank figure`);
-};
+  toast(n ? `${c}: extra for the ${x.word} from ${shortDay(s)} is now ${fmt2(n)}` : `${c}: the ${x.word} from ${shortDay(s)} is back to the bank figure`);
+});
 const weekdaysIn = (m, day) => { let n = 0; for (let d = m + '-01'; d.startsWith(m); d = addDays(d, 1)) if (new Date(d + 'T00:00:00Z').getUTCDay() === day) n++; return n; };
 // A category's target is asked for many times per screen: remembered per month's figures (`row` is a new object whenever the plan is re-worked) and bills list
 // A "save by a date" target's due month. A repeating one (rates, rego) only moves on to its next date once a payment was actually made around the
